@@ -1,0 +1,156 @@
+# Backend Changelog
+
+This file tracks all backend changes made to Submit Manager, particularly those made via v0. Each entry includes the date, a short title, and bullet points explaining what changed and why.
+
+---
+
+## 2025-01-28 - Initial Documentation Pass
+
+**Summary**: Created comprehensive backend documentation without changing any code behavior.
+
+**Changes**:
+- Created `docs/` folder structure for internal backend documentation
+- Wrote `PROJECT_OVERVIEW.md` - High-level app description and user flows
+- Wrote `BACKEND_ARCHITECTURE.md` - Stack summary, auth flow, middleware design, data fetching patterns
+- Wrote `DATA_MODEL_AND_RLS.md` - Complete database schema documentation with RLS analysis
+- Wrote `V0_BACKEND_WORKFLOW.md` - Instructions for future v0 runs when modifying backend
+- Wrote `CHANGELOG_BACKEND.md` (this file) - Chronological log of backend changes
+
+**Key Findings Documented**:
+- ⚠️ **Security risk**: Public SELECT policies on `projects` and `submittals` tables allow cross-org data access
+- ⚠️ **Data integrity issue**: Submittals have dual project identifiers (`project` name + `project_id` UUID), with `project_id` nullable on old records
+- ⚠️ **Denormalized data**: `projects.total` and `projects.overdue` columns are manually maintained and can drift out of sync
+- ⚠️ **Repeated queries**: Organization ID lookup pattern repeated in every major component (Dashboard, Projects, Project Detail)
+- ⚠️ **Fragile filtering**: Project Detail view queries submittals by project name instead of project_id foreign key
+
+**No Code Changes**: This was a documentation-only pass. All findings are recorded for future action.
+
+---
+
+## Prior to 2025-01-28 - Undocumented Changes
+
+The following changes were made before systematic changelog tracking began. This is a best-effort reconstruction based on code inspection.
+
+### Recently Added Features (Approximate Timeline)
+
+**Account Setup Step**:
+- Added `/auth/account-setup` page after organization setup
+- Collects: first_name, last_name, phone_number, job_title, department, timezone
+- User flow now: Sign Up → Org Setup → Account Setup → Dashboard
+
+**Password Change Functionality**:
+- Added "Change Password" section in Settings → Data & Privacy tab
+- Validates current password before allowing update
+- Uses `supabase.auth.updateUser({ password })` for password change
+- Includes password visibility toggles on all three fields
+
+**Unified DatePicker Component**:
+- Created `components/ui/date-picker.tsx` to replace native HTML date inputs
+- Uses react-day-picker Calendar with Popover
+- Includes year selection grid (clickable decade navigation)
+- Integrated navigation arrows (previous/next month)
+- Consistent "MMM dd, yyyy" display format while maintaining YYYY-MM-DD internal format
+
+**Date Calculation Helpers**:
+- Created `lib/utils/date-helpers.ts` with three core functions:
+  - `calculateDueDate(anchor_date, lead_time)` - Subtracts lead time days from anchor date
+  - `calculateDaysUntilDue(dueDate)` - Returns days until/past due (negative = overdue)
+  - `formatDate(date)` - Returns "Jan 15, 2026" format
+- Fixed due date calculation: Now correctly **subtracts** lead time (was adding before)
+
+**Dashboard Organization Scoping**:
+- Updated Dashboard submittal query to explicitly filter by `organization_id`
+- Added project matching by both `project` name and `project_id` to handle legacy data
+- KPI cards now calculate from org-scoped submittal data
+- Enhanced empty state messages to show contextual info
+
+**Submittal Dialog Unification**:
+- Created `components/dashboard/submittal-dialog.tsx` for both create and edit modes
+- Removed duplicate form logic from Dashboard content.tsx
+- Both Dashboard and Project Detail now use the same dialog component
+- Lead time field allows empty input (displays as empty, submits as 0)
+- Date validation prevents submission without valid anchor_date
+
+**Team Management Role Assignment**:
+- Organization creator automatically assigned "Admin" role during setup
+- Stored in `user_profiles.role` field
+- Roles supported: Admin, Manager, Member, Viewer
+
+**Middleware Auth Cleanup**:
+- Removed commented-out dev-only auth bypass code
+- Removed confusing warning comments about bypass
+- Consolidated duplicate `user_profiles` queries in middleware
+- Auth now runs consistently in both dev and production
+
+**Project Detail Optimized Refresh**:
+- Added `loadSubmittals()` function that only refetches submittals (not full project data)
+- Refresh button uses `loadSubmittals()` instead of `fetchProjectData()`
+- Summary cards show loading state (opacity + spinner) during refresh
+- Created `StatCard` component for consistent loading animation
+
+**Delete Confirmation Dialogs**:
+- Added "Are you sure?" confirmation dialog before deleting submittals
+- Dialog shows submittal title in confirmation message
+- Cancel/Delete buttons for user choice
+
+### Known Technical Debt (Not Yet Fixed)
+
+**Still Using Project Name Filtering**:
+- Project Detail view queries submittals by `project` name, not `project_id`
+- Risk: If project name changes, submittals won't appear
+- Workaround: Some components check both name and ID
+
+**No Shared Organization Hook**:
+- Every component separately queries for organization_id
+- Should create `useOrganization()` hook with caching (SWR or React Query)
+
+**RLS Policies Too Permissive**:
+- Public SELECT policies still exist on projects and submittals
+- Should be removed and replaced with org-scoped policies only
+
+**Denormalized Counts Not Maintained**:
+- `projects.total` and `projects.overdue` columns exist but drift out of sync
+- Either add database triggers or remove these columns
+
+**Timezone Support Incomplete**:
+- User profiles and projects store timezone but it's not used in date formatting
+- Either implement timezone-aware dates or remove the fields
+
+---
+
+## Future Entries
+
+New entries should be added above this line with the following format:
+
+```
+## YYYY-MM-DD - Short Title
+
+**Summary**: One-sentence description of the change
+
+**Changes**:
+- Bullet point 1
+- Bullet point 2
+
+**Why**: 
+- Reason for the change
+- What problem it solves
+
+**Impact**:
+- What components were modified
+- Any breaking changes
+- Areas to test
+```
+
+---
+
+## Maintenance Note
+
+This changelog should be updated by v0 **after every backend change**, no matter how small. This includes:
+- Database schema changes
+- New Supabase queries or data access patterns
+- Auth/middleware modifications
+- New utility functions
+- Type definition changes
+- RLS policy updates
+
+Even "obvious" changes should be logged—future v0 runs need context to avoid breaking things.
