@@ -1,6 +1,11 @@
-import { LogOut, MoveUpRight, Settings, CreditCard, FileText } from "lucide-react"
+"use client"
+
+import type React from "react"
+
+import { LogOut, MoveUpRight, CreditCard, FileText } from "lucide-react"
 import Image from "next/image"
 import Link from "next/link"
+import { createBrowserClient } from "@/lib/supabase/client" // Fixed import path to use correct Supabase client location
 
 interface MenuItem {
   label: string
@@ -30,18 +35,19 @@ export default function Profile01({
   avatar = defaultProfile.avatar,
   subscription = defaultProfile.subscription,
 }: Partial<Profile01Props> = defaultProfile) {
+  const handleLogout = async () => {
+    const supabase = createBrowserClient()
+    await supabase.auth.signOut()
+    window.location.href = "/auth/sign-in"
+  }
+
   const menuItems: MenuItem[] = [
     {
-      label: "Subscription",
+      label: "Plan",
       value: subscription,
       href: "#",
       icon: <CreditCard className="w-4 h-4" />,
       external: false,
-    },
-    {
-      label: "Settings",
-      href: "#",
-      icon: <Settings className="w-4 h-4" />,
     },
     {
       label: "Terms & Policies",
@@ -58,7 +64,7 @@ export default function Profile01({
           <div className="flex items-center gap-4 mb-8">
             <div className="relative shrink-0">
               <Image
-                src={avatar}
+                src={avatar || "/placeholder.svg"}
                 alt={name}
                 width={72}
                 height={72}
@@ -96,6 +102,7 @@ export default function Profile01({
 
             <button
               type="button"
+              onClick={handleLogout}
               className="w-full flex items-center justify-between p-2 
                                 hover:bg-zinc-50 dark:hover:bg-zinc-800/50 
                                 rounded-lg transition-colors duration-200"

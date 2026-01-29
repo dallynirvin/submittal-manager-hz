@@ -2,19 +2,59 @@
 
 import type React from "react"
 
-import { BarChart2, Building2, Folder, Settings, HelpCircle, Menu } from "lucide-react"
+import { Folder, Settings, HelpCircle, Menu, ChevronRight, User, Building2, Users } from "lucide-react"
 
 import { Home } from "lucide-react"
 import Link from "next/link"
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { usePathname } from "next/navigation"
+import { createBrowserClient } from "@/lib/supabase/client"
+import type { Project } from "@/lib/types/submittal"
+import { SidebarDropdown } from "./sidebar-dropdown"
 
 export default function Sidebar() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
+  const [projects, setProjects] = useState<Project[]>([])
+  const [openDropdown, setOpenDropdown] = useState<string | null>(null)
   const pathname = usePathname()
+
+  useEffect(() => {
+    fetchProjects()
+  }, [])
+
+  async function fetchProjects() {
+    try {
+      const supabase = createBrowserClient()
+      const {
+        data: { user },
+      } = await supabase.auth.getUser()
+
+      if (!user) return
+
+      const { data: profile } = await supabase
+        .from("user_profiles")
+        .select("organization_id")
+        .eq("id", user.id)
+        .single()
+
+      if (!profile) return
+
+      const { data: projectsData } = await supabase
+        .from("projects")
+        .select("*")
+        .eq("organization_id", profile.organization_id)
+
+      if (projectsData) {
+        setProjects(projectsData)
+      }
+    } catch (err) {
+      console.error("Error fetching projects:", err)
+    }
+  }
 
   function handleNavigation() {
     setIsMobileMenuOpen(false)
+    setOpenDropdown(null)
   }
 
   function NavItem({
@@ -41,6 +81,112 @@ export default function Sidebar() {
         <Icon className="h-4 w-4 mr-3 flex-shrink-0" />
         {children}
       </Link>
+    )
+  }
+
+  function ProjectsNavItem() {
+    const isActive = pathname === "/projects" || pathname.startsWith("/projects/")
+
+    return (
+      <SidebarDropdown
+        isOpen={openDropdown === "projects"}
+        onOpenChange={(open) => setOpenDropdown(open ? "projects" : null)}
+        direction="down"
+        onHoverOpen={true}
+        trigger={
+          <Link
+            href="/projects"
+            onClick={(e) => {
+              e.preventDefault()
+            }}
+            className={`flex items-center px-3 py-2 text-sm rounded-md transition-colors w-full ${
+              isActive
+                ? "bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 font-medium"
+                : "text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white hover:bg-gray-50 dark:hover:bg-[#1F1F23]"
+            }`}
+          >
+            <Folder className="h-4 w-4 mr-3 flex-shrink-0" />
+            Projects
+            <ChevronRight
+              className="h-3 w-3 ml-auto transition-transform duration-200"
+              style={{ transform: openDropdown === "projects" ? "rotate(90deg)" : "" }}
+            />
+          </Link>
+        }
+      >
+        {projects.length > 0 ? (
+          <div className="py-2">
+            {projects.map((project) => (
+              <Link
+                key={project.id}
+                href={`/projects/${project.id}`}
+                onClick={handleNavigation}
+                className="flex items-center px-6 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+              >
+                {project.name}
+              </Link>
+            ))}
+          </div>
+        ) : (
+          <div className="px-6 py-3 text-sm text-gray-500 dark:text-gray-400">No projects yet</div>
+        )}
+      </SidebarDropdown>
+    )
+  }
+
+  function SettingsNavItem() {
+    const isActive = pathname === "/settings" || pathname.startsWith("/settings")
+
+    return (
+      <SidebarDropdown
+        isOpen={openDropdown === "settings"}
+        onOpenChange={(open) => setOpenDropdown(open ? "settings" : null)}
+        direction="up"
+        onHoverOpen={true}
+        trigger={
+          <button
+            className={`flex items-center px-3 py-2 text-sm rounded-md transition-colors w-full text-left ${
+              isActive
+                ? "bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 font-medium"
+                : "text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white hover:bg-gray-50 dark:hover:bg-[#1F1F23]"
+            }`}
+          >
+            <Settings className="h-4 w-4 mr-3 flex-shrink-0" />
+            Settings
+            <ChevronRight
+              className="h-3 w-3 ml-auto transition-transform duration-200"
+              style={{ transform: openDropdown === "settings" ? "rotate(90deg)" : "" }}
+            />
+          </button>
+        }
+      >
+        <div className="py-2">
+          <Link
+            href="/settings?section=account"
+            onClick={handleNavigation}
+            className="flex items-center gap-2 px-6 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+          >
+            <User className="w-4 h-4" />
+            Account
+          </Link>
+          <Link
+            href="/settings?section=organization"
+            onClick={handleNavigation}
+            className="flex items-center gap-2 px-6 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+          >
+            <Building2 className="w-4 h-4" />
+            Organization
+          </Link>
+          <Link
+            href="/settings?section=team"
+            onClick={handleNavigation}
+            className="flex items-center gap-2 px-6 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+          >
+            <Users className="w-4 h-4" />
+            Team Management
+          </Link>
+        </div>
+      </SidebarDropdown>
     )
   }
 
@@ -81,15 +227,7 @@ export default function Sidebar() {
                   <NavItem href="/dashboard" icon={Home}>
                     Dashboard
                   </NavItem>
-                  <NavItem href="/analytics" icon={BarChart2}>
-                    Analytics
-                  </NavItem>
-                  <NavItem href="/organization" icon={Building2}>
-                    Organization
-                  </NavItem>
-                  <NavItem href="/projects" icon={Folder}>
-                    Projects
-                  </NavItem>
+                  <ProjectsNavItem />
                 </div>
               </div>
             </div>
@@ -97,9 +235,7 @@ export default function Sidebar() {
 
           <div className="px-4 py-4 border-t border-gray-200 dark:border-[#1F1F23]">
             <div className="space-y-1">
-              <NavItem href="/settings" icon={Settings}>
-                Settings
-              </NavItem>
+              <SettingsNavItem />
               <NavItem href="/help" icon={HelpCircle}>
                 Help
               </NavItem>

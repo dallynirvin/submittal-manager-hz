@@ -8,6 +8,40 @@
   }
 }
 
+@layer keyframes {
+  @keyframes slideDownFade {
+    from {
+      opacity: 0;
+      transform: translateY(-8px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes slideUpFade {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+}
+
+@layer utilities {
+  .animate-slideDownFade {
+    animation: slideDownFade 200ms ease-out;
+  }
+
+  .animate-slideUpFade {
+    animation: slideUpFade 200ms ease-out;
+  }
+}
+
 @layer base {
   :root {
     --font-sans: var(--font-geist-sans);
