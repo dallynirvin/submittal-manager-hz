@@ -4,6 +4,41 @@ This file tracks all backend changes made to Submit Manager, particularly those 
 
 ---
 
+## 2025-01-31 - RLS Security Hardening Migration Applied
+
+**Summary**: Successfully applied strict organization-scoped Row Level Security policies to eliminate cross-organization data access vulnerability.
+
+**Changes**:
+- **Executed `scripts/021_tighten_rls_security.sql`** on production Supabase database
+- **Created `is_org_member(target_org_id uuid)` helper function** - Centralized security function with SECURITY DEFINER privilege for consistent org membership checks across all policies
+- **Removed 6 permissive policies** that allowed cross-organization data leaks:
+  - `organizations` table: Dropped "Allow public to view/insert/update/delete organizations" (4 policies)
+  - `projects` table: Dropped "Allow public to view all projects" SELECT policy
+  - `submittals` table: Dropped "Allow public to view all submittals" SELECT policy
+- **Created 12 strict organization-scoped policies**:
+  - `organizations`: 4 policies (SELECT/INSERT/UPDATE/DELETE) - Users can only access their own organization
+  - `projects`: 4 policies (SELECT/INSERT/UPDATE/DELETE) - Uses `is_org_member()` for organization scoping
+  - `submittals`: 4 policies (SELECT/INSERT/UPDATE/DELETE) - Uses `is_org_member()` for organization scoping
+
+**Why**: 
+- Before this migration, ANY authenticated user could read ALL projects and submittals across ALL organizations via permissive "Allow public to view all" policies
+- These policies were created in early development and never properly removed when organization-scoped policies were added
+- The permissive and restrictive policies coexisted, with PostgreSQL allowing access if ANY policy permitted it
+
+**Impact**:
+- **Security**: Database now enforces organization isolation at the RLS layer - users CANNOT access other orgs' data even if application code has bugs
+- **Application compatibility**: No breaking changes - application already filters by `organization_id` in queries, this adds defense-in-depth
+- **Performance**: Minimal impact - `is_org_member()` function is STABLE (cacheable per transaction) and indexed lookups are fast
+- **Verification completed**: All 12 new policies confirmed active, helper function confirmed with SECURITY DEFINER privilege
+
+**Testing recommendations**:
+- Verify Dashboard loads submittals correctly
+- Verify Projects page loads projects correctly
+- Verify Project Detail views load submittals correctly
+- Attempt to manually query other organizations' data via direct database access (should be denied)
+
+---
+
 ## 2025-01-28 - Initial Documentation Pass
 
 **Summary**: Created comprehensive backend documentation without changing any code behavior.
