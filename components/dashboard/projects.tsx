@@ -28,6 +28,7 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import Link from "next/link"
 import { DatePicker } from "@/components/ui/date-picker"
+import { useTransition } from "react"
 
 interface ProjectFormData {
   name: string
@@ -47,6 +48,8 @@ export default function Projects() {
   const [error, setError] = useState<string | null>(null)
   const [isDialogOpen, setIsDialogOpen] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [pendingProjectId, setPendingProjectId] = useState<string | null>(null)
+  const [isPending, startTransition] = useTransition()
 
   const [currentStep, setCurrentStep] = useState(1)
   const [formData, setFormData] = useState<ProjectFormData>({
@@ -314,8 +317,19 @@ export default function Projects() {
             {projects.length > 0 ? (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                 {projects.map((project) => (
-                  <Link key={project.id} href={`/projects/${project.id}`}>
-                    <div className="bg-white dark:bg-[#1a1a1f] rounded-lg border border-gray-200 dark:border-gray-800 p-6 hover:border-blue-300 dark:hover:border-blue-700 transition-colors cursor-pointer">
+                  <Link
+                    key={project.id}
+                    href={`/projects/${project.id}`}
+                    onClick={() => {
+                      setPendingProjectId(project.id)
+                      startTransition(() => {})
+                    }}
+                  >
+                    <div
+                      className={`bg-white dark:bg-[#1a1a1f] rounded-lg border border-gray-200 dark:border-gray-800 p-6 hover:border-blue-300 dark:hover:border-blue-700 transition-colors cursor-pointer ${
+                        pendingProjectId === project.id ? "opacity-60 ring-2 ring-blue-500" : ""
+                      }`}
+                    >
                       <div className="flex items-start gap-3 mb-4">
                         <div className="p-2 bg-blue-50 dark:bg-blue-950/20 rounded-lg">
                           <Folder className="w-5 h-5 text-blue-600 dark:text-blue-400" />
