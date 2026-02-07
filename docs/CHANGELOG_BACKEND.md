@@ -39,6 +39,50 @@ This file tracks all backend changes made to Submit Manager, particularly those 
 
 ---
 
+## 2025-01-31 - Final RLS Hardening: Removed {public} Policies and Secured Function
+
+**Summary**: Completed RLS security hardening by removing duplicate {public} role policies and securing the is_org_member() function against search_path attacks.
+
+**Changes**:
+- **Executed `scripts/022_remove_public_policies_secure_function.sql`** on production Supabase database
+- **Removed 8 duplicate {public} role policies** from projects and submittals tables:
+  - `projects`: Dropped 4 "Allow users to..." {public} policies (SELECT/INSERT/UPDATE/DELETE)
+  - `submittals`: Dropped 4 "Allow users to..." {public} policies (SELECT/INSERT/UPDATE/DELETE)
+- **Secured `is_org_member()` function** against privilege escalation:
+  - Added `SET search_path = public, pg_temp` to prevent malicious schema injection
+  - Revoked PUBLIC execute permission
+  - Granted EXECUTE only to authenticated role
+- **Verified final state**:
+  - All 3 tables now have exactly 4 {authenticated} policies each (12 total)
+  - Zero {public} policies remain
+  - Function confirmed as SECURITY DEFINER + STABLE + fixed search_path
+
+**Why**: 
+- After migration 021, duplicate policies existed - both {public} and {authenticated} roles for the same operations
+- PostgreSQL's RLS allows access if ANY policy grants it, so the less restrictive {public} policies were being applied
+- The {public} role policies were older, less secure versions that were never properly deprecated
+- SECURITY DEFINER functions without SET search_path can be exploited via malicious schema injection attacks
+
+**Technical Details - Search Path Attack**:
+- SECURITY DEFINER functions run with the privileges of the function owner (usually postgres)
+- Without `SET search_path`, an attacker can create malicious objects (tables, functions) in a schema that appears earlier in the search path
+- The SECURITY DEFINER function might then call the attacker's malicious code with elevated privileges
+- Setting `search_path = public, pg_temp` ensures only trusted schemas are searched
+
+**Impact**:
+- **Security**: Function now immune to search_path privilege escalation attacks
+- **Consistency**: Only one set of policies ({authenticated}) applies, eliminating ambiguity
+- **Application compatibility**: No breaking changes - app behavior unchanged
+- **Performance**: Negligible - same number of policy evaluations, slightly faster search_path resolution
+
+**Verification Completed**:
+- Confirmed 0 {public} policies on projects, submittals, organizations tables
+- Confirmed 4 {authenticated} policies on each table (12 total)
+- Confirmed is_org_member() has SECURITY DEFINER + STABLE + SET search_path
+- Confirmed function EXECUTE privilege granted only to authenticated role
+
+---
+
 ## 2025-01-28 - Initial Documentation Pass
 
 **Summary**: Created comprehensive backend documentation without changing any code behavior.
