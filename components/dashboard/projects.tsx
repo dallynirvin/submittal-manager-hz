@@ -3,7 +3,7 @@
 import { DialogFooter } from "@/components/ui/dialog"
 
 import type React from "react"
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import {
   Folder,
   MapPin,
@@ -29,6 +29,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import Link from "next/link"
 import { DatePicker } from "@/components/ui/date-picker"
 import { useTransition } from "react"
+import { useRouter } from "next/navigation"
 
 interface ProjectFormData {
   name: string
@@ -43,6 +44,9 @@ interface ProjectFormData {
 }
 
 export default function Projects() {
+  const router = useRouter()
+  const prefetchedIds = useRef<Set<string>>(new Set())
+
   const [projects, setProjects] = useState<Project[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -320,7 +324,28 @@ export default function Projects() {
                   <Link
                     key={project.id}
                     href={`/projects/${project.id}`}
+                    onMouseEnter={() => {
+                      if (!prefetchedIds.current.has(project.id)) {
+                        if (process.env.NODE_ENV === 'development') {
+                          console.log(`[v0] Prefetch: /projects/${project.id}`)
+                        }
+                        prefetchedIds.current.add(project.id)
+                        router.prefetch(`/projects/${project.id}`)
+                      }
+                    }}
+                    onFocus={() => {
+                      if (!prefetchedIds.current.has(project.id)) {
+                        if (process.env.NODE_ENV === 'development') {
+                          console.log(`[v0] Prefetch (focus): /projects/${project.id}`)
+                        }
+                        prefetchedIds.current.add(project.id)
+                        router.prefetch(`/projects/${project.id}`)
+                      }
+                    }}
                     onClick={() => {
+                      if (process.env.NODE_ENV === 'development') {
+                        console.log(`[v0] Click: Setting pending for ${project.id}`)
+                      }
                       setPendingProjectId(project.id)
                       startTransition(() => {})
                     }}
