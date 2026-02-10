@@ -17,6 +17,7 @@ import { Label } from "@/components/ui/label"
 import { DatePicker } from "@/components/ui/date-picker"
 import { createBrowserClient } from "@/lib/supabase/client"
 import { calculateDueDate, formatDate } from "@/lib/utils/date-helpers"
+import { DocumentList } from "./document-list"
 
 type SubmittalDialogProps = {
   mode: "create" | "edit"
@@ -209,6 +210,13 @@ export function SubmittalDialog({
                   formatDate(calculateDueDate(formData.anchor_date, Number.parseInt(formData.lead_time) || 0))
                 : "N/A"}
             </p>
+
+            {mode === "edit" && initialSubmittal && (
+              <div className="space-y-2 pt-4 border-t border-gray-200 dark:border-gray-700">
+                <Label>Documents</Label>
+                <DocumentList submittalId={initialSubmittal.id} />
+              </div>
+            )}
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={isSubmitting}>

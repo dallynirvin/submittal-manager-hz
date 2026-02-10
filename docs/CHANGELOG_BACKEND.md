@@ -4,6 +4,21 @@ This file tracks all backend changes made to Submit Manager, particularly those 
 
 ---
 
+## 2025-02-01 - Codebase Cleanup & Minimal Document UI Integration
+
+**Summary**: Audited codebase against backend docs, confirmed no legacy file systems exist, added minimal document list UI for Stage 2 prep.
+
+**Changes**:
+- **Created `components/dashboard/document-list.tsx`** - Reusable component to display submittal documents (read-only)
+- **Modified `components/dashboard/submittal-dialog.tsx`** - Added "Documents" section in edit mode only
+- **Confirmed zero legacy file systems** - No third-party cloud provider code found (AWS/S3/Cloudinary/etc)
+
+**Why**: Backend file storage (migrations 023/024 + server actions) was complete but had no UI surface. Minimal document list prepares for Stage 2 upload/management UI without changing existing layouts.
+
+**Impact**: No behavior changes to existing features. Documents now visible when editing submittals (if any exist). See `docs/CODEBASE_CLEANUP_SUMMARY.md`.
+
+---
+
 ## 2025-01-31 - RLS Security Hardening Migration Applied
 
 **Summary**: Successfully applied strict organization-scoped Row Level Security policies to eliminate cross-organization data access vulnerability.
