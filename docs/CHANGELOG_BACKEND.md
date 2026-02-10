@@ -83,6 +83,23 @@ This file tracks all backend changes made to Submit Manager, particularly those 
 
 ---
 
+## 2025-02-01 - File Storage Foundation (Backend Only)
+
+**Summary**: Created organization-scoped document storage backend with Supabase Storage + metadata table + signed URLs.
+
+**Changes**:
+- **scripts/023_create_documents_table.sql**: `documents` table (12 cols, 5 indexes, RLS org-scoped, trigger)
+- **scripts/024_create_storage_bucket.sql**: `submittal-files` bucket (private, 50MB, allowed MIME types, 4 policies)
+- **lib/actions/documents.ts**: Server actions (registerDocument, getSignedDownloadUrl, listSubmittalDocuments, deleteDocument) with Zod validation
+
+**Security**: RLS + storage policies + signed URLs enforce org isolation. No public access, MIME-type allowlist, 50MB limit.
+
+**Path Convention**: `org/{org_id}/submittal/{submittal_id}/{doc_id}/{filename}`
+
+**Status**: Backend complete, ready for UI integration. See `docs/FILE_STORAGE.md` for quick reference.
+
+---
+
 ## 2025-01-28 - Initial Documentation Pass
 
 **Summary**: Created comprehensive backend documentation without changing any code behavior.
