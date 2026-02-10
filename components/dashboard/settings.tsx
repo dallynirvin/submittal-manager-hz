@@ -509,41 +509,6 @@ export default function Settings() {
             </Tabs>
           </div>
 
-          <div className="bg-white dark:bg-[#1a1a1f] rounded-lg border border-gray-200 dark:border-gray-800 p-6">
-            <div className="flex items-center gap-3 mb-6">
-              <div className="p-2 bg-purple-50 dark:bg-purple-950/20 rounded-lg">
-                <Bell className="w-5 h-5 text-purple-600 dark:text-purple-400" />
-              </div>
-              <div>
-                <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Notifications</h2>
-                <p className="text-sm text-gray-600 dark:text-gray-400">Configure how you receive notifications</p>
-              </div>
-            </div>
-
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <Label htmlFor="email-notifications">Email Notifications</Label>
-                  <p className="text-sm text-gray-600 dark:text-gray-400">Receive email updates about submittals</p>
-                </div>
-                <Switch id="email-notifications" defaultChecked />
-              </div>
-              <div className="flex items-center justify-between">
-                <div>
-                  <Label htmlFor="overdue-alerts">Overdue Alerts</Label>
-                  <p className="text-sm text-gray-600 dark:text-gray-400">Get notified when submittals are overdue</p>
-                </div>
-                <Switch id="overdue-alerts" defaultChecked />
-              </div>
-              <div className="flex items-center justify-between">
-                <div>
-                  <Label htmlFor="status-changes">Status Change Notifications</Label>
-                  <p className="text-sm text-gray-600 dark:text-gray-400">Alert me when submittal status changes</p>
-                </div>
-                <Switch id="status-changes" />
-              </div>
-            </div>
-          </div>
 
           <div className="bg-white dark:bg-[#1a1a1f] rounded-lg border border-gray-200 dark:border-gray-800 p-6">
             <div className="flex items-center gap-3 mb-6">
