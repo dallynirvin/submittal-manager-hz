@@ -754,27 +754,6 @@ export default function Settings() {
               )}
             </div>
           </div>
-
-          <div className="bg-white dark:bg-[#1a1a1f] rounded-lg border border-gray-200 dark:border-gray-800 p-6">
-            <div className="flex items-center gap-3 mb-6">
-              <div className="p-2 bg-purple-50 dark:bg-purple-950/20 rounded-lg">
-                <Cloud className="w-5 h-5 text-purple-600 dark:text-purple-400" />
-              </div>
-              <div>
-                <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Cloud Storage Integration</h2>
-                <p className="text-sm text-gray-600 dark:text-gray-400">
-                  Connect cloud storage services for project documents
-                </p>
-              </div>
-            </div>
-
-            <div className="bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800 rounded-lg p-4">
-              <p className="text-sm text-amber-800 dark:text-amber-200">
-                Cloud storage integrations are coming soon. Connect services like OneDrive, Google Drive, and SharePoint
-                to sync project files.
-              </p>
-            </div>
-          </div>
         </div>
       )}
 
