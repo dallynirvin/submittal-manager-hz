@@ -2,7 +2,7 @@
 
 import type React from "react"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import {
   Dialog,
   DialogContent,
@@ -18,6 +18,9 @@ import { DatePicker } from "@/components/ui/date-picker"
 import { createBrowserClient } from "@/lib/supabase/client"
 import { calculateDueDate, formatDate } from "@/lib/utils/date-helpers"
 import { DocumentList } from "./document-list"
+import { registerDocument } from "@/lib/actions/documents"
+import { Upload, Loader2 } from "lucide-react"
+import { useToast } from "@/hooks/use-toast"
 
 type SubmittalDialogProps = {
   mode: "create" | "edit"
@@ -43,7 +46,12 @@ export function SubmittalDialog({
   projectName,
   onSuccess,
 }: SubmittalDialogProps) {
+  const { toast } = useToast()
+  const fileInputRef = useRef<HTMLInputElement>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [isUploading, setIsUploading] = useState(false)
+  const [uploadingFiles, setUploadingFiles] = useState<string[]>([])
+  const [documentRefreshKey, setDocumentRefreshKey] = useState(0)
   const [formData, setFormData] = useState({
     title: "",
     anchor_date: "",
@@ -67,6 +75,101 @@ export function SubmittalDialog({
       }
     }
   }, [open, mode, initialSubmittal])
+
+  const handleFileUpload = async (files: FileList | null) => {
+    if (!files || files.length === 0) return
+    if (!initialSubmittal?.id) return
+
+    const ALLOWED_MIME_TYPES = [
+      "application/pdf",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document", // .docx
+      "application/msword", // .doc
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", // .xlsx
+      "application/vnd.ms-excel", // .xls
+      "text/csv",
+      "text/plain",
+    ]
+    const MAX_FILE_SIZE = 50 * 1024 * 1024 // 50MB
+
+    const fileArray = Array.from(files)
+    const supabase = createBrowserClient()
+
+    setIsUploading(true)
+
+    for (const file of fileArray) {
+      setUploadingFiles((prev) => [...prev, file.name])
+
+      try {
+        // Client-side validation
+        if (!ALLOWED_MIME_TYPES.includes(file.type)) {
+          toast({
+            title: "Invalid file type",
+            description: `${file.name}: Only PDF, Word, Excel, CSV, and TXT files are allowed`,
+            variant: "destructive",
+          })
+          continue
+        }
+
+        if (file.size > MAX_FILE_SIZE) {
+          toast({
+            title: "File too large",
+            description: `${file.name}: Maximum file size is 50MB`,
+            variant: "destructive",
+          })
+          continue
+        }
+
+        // Register document metadata with server
+        const registerResult = await registerDocument({
+          original_filename: file.name,
+          mime_type: file.type as any,
+          size_bytes: file.size,
+          submittal_id: initialSubmittal.id,
+          project_id: projectId || null,
+        })
+
+        if (!registerResult.success || !registerResult.data) {
+          throw new Error(registerResult.error || "Failed to register document")
+        }
+
+        const { documentId, bucket, path } = registerResult.data
+
+        // Upload file to Supabase Storage
+        const { error: uploadError } = await supabase.storage
+          .from(bucket)
+          .upload(path, file, {
+            contentType: file.type,
+            upsert: false,
+          })
+
+        if (uploadError) {
+          throw new Error(uploadError.message)
+        }
+
+        toast({
+          title: "Upload successful",
+          description: `${file.name} uploaded successfully`,
+        })
+      } catch (error) {
+        console.error("[v0] Upload error:", error)
+        toast({
+          title: "Upload failed",
+          description: `${file.name}: ${error instanceof Error ? error.message : "Unknown error"}`,
+          variant: "destructive",
+        })
+      } finally {
+        setUploadingFiles((prev) => prev.filter((name) => name !== file.name))
+      }
+    }
+
+    setIsUploading(false)
+    setDocumentRefreshKey((prev) => prev + 1)
+    
+    // Reset file input
+    if (fileInputRef.current) {
+      fileInputRef.current.value = ""
+    }
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -212,9 +315,48 @@ export function SubmittalDialog({
             </p>
 
             {mode === "edit" && initialSubmittal && (
-              <div className="space-y-2 pt-4 border-t border-gray-200 dark:border-gray-700">
-                <Label>Documents</Label>
-                <DocumentList submittalId={initialSubmittal.id} />
+              <div className="space-y-3 pt-4 border-t border-gray-200 dark:border-gray-700">
+                <div className="flex items-center justify-between">
+                  <Label>Documents</Label>
+                  <div className="flex items-center gap-2">
+                    {isUploading && (
+                      <span className="text-xs text-gray-500 dark:text-gray-400 flex items-center gap-1">
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                        Uploading...
+                      </span>
+                    )}
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      multiple
+                      accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt"
+                      onChange={(e) => handleFileUpload(e.target.files)}
+                      className="hidden"
+                      disabled={isUploading}
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={isUploading}
+                    >
+                      <Upload className="w-4 h-4 mr-2" />
+                      Upload
+                    </Button>
+                  </div>
+                </div>
+                {uploadingFiles.length > 0 && (
+                  <div className="text-xs text-gray-600 dark:text-gray-400 space-y-1">
+                    {uploadingFiles.map((filename) => (
+                      <div key={filename} className="flex items-center gap-2">
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                        {filename}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <DocumentList submittalId={initialSubmittal.id} refreshKey={documentRefreshKey} />
               </div>
             )}
           </div>
