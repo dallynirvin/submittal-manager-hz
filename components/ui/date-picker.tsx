@@ -105,51 +105,62 @@ export function DatePicker({
     setMode("calendar")
   }
 
-  // Handle manual date input with format enforcement
+  // Format and enforce MM/DD/YYYY format as user types
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     let val = e.target.value
 
     // Only allow digits and forward slashes
     val = val.replace(/[^\d/]/g, "")
 
-    // Auto-format as MM/DD/YYYY
+    // Auto-format as user types: MM/DD/YYYY
     let formatted = ""
+    let digitCount = 0
+
     for (let i = 0; i < val.length; i++) {
-      if (i === 2 || i === 4) {
-        // Insert slash after MM and DD
-        if (formatted.length === i) {
-          formatted += "/"
-        }
+      const char = val[i]
+
+      if (char === "/") {
+        // Skip slashes from input, we'll add them automatically
+        continue
       }
-      formatted += val[i]
+
+      if (digitCount >= 8) {
+        // Max 8 digits (MMDDYYYY)
+        break
+      }
+
+      formatted += char
+      digitCount++
+
+      // Add slashes at the right positions
+      if (digitCount === 2 || digitCount === 4) {
+        formatted += "/"
+      }
     }
 
-    // Limit to MM/DD/YYYY format (10 characters)
-    formatted = formatted.substring(0, 10)
     setInputValue(formatted)
 
-    // Try to parse and validate the date only when we have complete format
-    if (formatted.length === 10) {
+    // Only process/validate if we have a complete date (MM/DD/YYYY = 10 chars)
+    if (formatted.length === 10 && formatted.match(/^\d{2}\/\d{2}\/\d{4}$/)) {
       const parts = formatted.split("/")
-      if (parts.length === 3) {
-        const month = parseInt(parts[0], 10)
-        const day = parseInt(parts[1], 10)
-        const year = parseInt(parts[2], 10)
+      const month = parseInt(parts[0], 10)
+      const day = parseInt(parts[1], 10)
+      const year = parseInt(parts[2], 10)
 
-        // Validate month and day ranges
-        if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-          // Create date and check if it's valid (catches Feb 30, etc.)
-          const testDate = new Date(year, month - 1, day)
-          if (testDate.getMonth() === month - 1) {
-            const formattedYear = year.toString().padStart(4, "0")
-            const formattedMonth = String(month).padStart(2, "0")
-            const formattedDay = String(day).padStart(2, "0")
-            onChange(`${formattedYear}-${formattedMonth}-${formattedDay}`)
-            setDisplayMonth(new Date(year, month - 1, 1))
-          }
+      // Validate ranges
+      if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+        // Check if the date is actually valid (catches Feb 30, etc.)
+        const testDate = new Date(year, month - 1, day)
+        if (testDate.getMonth() === month - 1 && testDate.getDate() === day) {
+          // Valid date - convert to YYYY-MM-DD format and notify parent
+          const formattedMonth = String(month).padStart(2, "0")
+          const formattedDay = String(day).padStart(2, "0")
+          onChange(`${year}-${formattedMonth}-${formattedDay}`)
+          setDisplayMonth(new Date(year, month - 1, 1))
         }
       }
     } else if (formatted === "") {
+      // Clear the value
       onChange("")
     }
   }
@@ -162,11 +173,10 @@ export function DatePicker({
             type="text"
             value={inputValue}
             onChange={handleInputChange}
-            placeholder={placeholder || "MM/DD/YYYY"}
+            placeholder={placeholder}
             disabled={disabled}
             className={cn("pr-10", className)}
             autoComplete="off"
-            maxLength={10}
           />
           <button
             type="button"
