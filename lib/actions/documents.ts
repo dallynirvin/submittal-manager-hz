@@ -51,14 +51,30 @@ type GetSignedUrlInput = z.infer<typeof GetSignedUrlSchema>
 async function getCurrentUserOrganization(): Promise<string> {
   const supabase = await createClient()
 
-  // Get current user
-  const {
-    data: { user },
-    error: userError,
-  } = await supabase.auth.getUser()
+  // Get current user with retry logic
+  let user = null
+  let userError = null
+  let retryCount = 0
+  const maxRetries = 2
+
+  while (retryCount < maxRetries && !user) {
+    const response = await supabase.auth.getUser()
+    user = response.data?.user
+    userError = response.error
+
+    if (!userError) break
+
+    console.error(`[v0] Auth getUser attempt ${retryCount + 1} failed:`, userError)
+    retryCount++
+
+    if (retryCount < maxRetries) {
+      await new Promise((resolve) => setTimeout(resolve, 200 * retryCount))
+    }
+  }
 
   if (userError || !user) {
-    throw new Error("User not authenticated")
+    console.error("[v0] User authentication failed after retries:", userError)
+    throw new Error("User not authenticated - please ensure you are logged in")
   }
 
   // Get user's organization from user_profiles
@@ -68,8 +84,13 @@ async function getCurrentUserOrganization(): Promise<string> {
     .eq("id", user.id)
     .single()
 
-  if (profileError || !profile?.organization_id) {
-    throw new Error("User organization not found")
+  if (profileError) {
+    console.error("[v0] Profile fetch error:", profileError)
+    throw new Error("Failed to fetch user profile")
+  }
+
+  if (!profile?.organization_id) {
+    throw new Error("User organization not found - please complete organization setup")
   }
 
   return profile.organization_id
@@ -126,18 +147,21 @@ export async function registerDocument(input: RegisterDocumentInput) {
     // Validate input
     const validated = RegisterDocumentSchema.parse(input)
 
-    // Get current user's organization
+    // Get current user's organization (includes auth retry logic)
     const organizationId = await getCurrentUserOrganization()
 
     // Create Supabase client
     const supabase = await createClient()
 
-    // Get current user ID
+    // Get current user ID (should succeed since we just authenticated)
     const {
       data: { user },
+      error: userError,
     } = await supabase.auth.getUser()
-    if (!user) {
-      throw new Error("User not authenticated")
+
+    if (userError || !user) {
+      console.error("[v0] Failed to get authenticated user for document insertion:", userError)
+      throw new Error("User authentication error during upload")
     }
 
     // Generate document ID and storage path
@@ -171,6 +195,8 @@ export async function registerDocument(input: RegisterDocumentInput) {
       console.error("[v0] Document registration error:", insertError)
       throw new Error(`Failed to register document: ${insertError.message}`)
     }
+
+    console.log("[v0] Document registered successfully:", documentId)
 
     return {
       success: true,
