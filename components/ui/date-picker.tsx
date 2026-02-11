@@ -140,8 +140,12 @@ export function DatePicker({
 
     setInputValue(formatted)
 
-    // Only process/validate if we have a complete date (MM/DD/YYYY = 10 chars)
-    if (formatted.length === 10 && formatted.match(/^\d{2}\/\d{2}\/\d{4}$/)) {
+    // Only call onChange for complete valid dates or when clearing
+    if (formatted === "") {
+      // Clear the value
+      onChange("")
+    } else if (formatted.length === 10 && formatted.match(/^\d{2}\/\d{2}\/\d{4}$/)) {
+      // Complete date - validate and process
       const parts = formatted.split("/")
       const month = parseInt(parts[0], 10)
       const day = parseInt(parts[1], 10)
@@ -159,10 +163,8 @@ export function DatePicker({
           setDisplayMonth(new Date(year, month - 1, 1))
         }
       }
-    } else if (formatted === "") {
-      // Clear the value
-      onChange("")
     }
+    // For partial dates (not empty, not complete), don't call onChange - just update display
   }
 
   return (
