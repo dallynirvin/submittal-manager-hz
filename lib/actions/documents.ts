@@ -46,54 +46,69 @@ type GetSignedUrlInput = z.infer<typeof GetSignedUrlSchema>
 
 /**
  * Get the current user's organization ID
- * @returns organization_id or throws error if not found
+ * Retries once if cookies aren't immediately available (session refresh edge case)
+ * @returns userId and organizationId or throws error if not found
  */
-async function getCurrentUserOrganization(): Promise<string> {
-  const supabase = await createClient()
+async function getCurrentUserOrganization(): Promise<{ userId: string; organizationId: string }> {
+  let attempt = 0
+  const maxAttempts = 2
 
-  // Get current user with retry logic
-  let user = null
-  let userError = null
-  let retryCount = 0
-  const maxRetries = 2
+  while (attempt < maxAttempts) {
+    attempt++
+    try {
+      const supabase = await createClient()
 
-  while (retryCount < maxRetries && !user) {
-    const response = await supabase.auth.getUser()
-    user = response.data?.user
-    userError = response.error
+      // Get current user
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser()
 
-    if (!userError) break
+      if (userError) {
+        console.error(`[v0] Auth attempt ${attempt} failed:`, userError.message)
+        if (attempt < maxAttempts) {
+          // Wait briefly before retry to allow session to stabilize
+          await new Promise((resolve) => setTimeout(resolve, 100))
+          continue
+        }
+        throw new Error(`Authentication failed: ${userError.message}`)
+      }
 
-    console.error(`[v0] Auth getUser attempt ${retryCount + 1} failed:`, userError)
-    retryCount++
+      if (!user) {
+        console.error("[v0] No authenticated user found")
+        if (attempt < maxAttempts) {
+          await new Promise((resolve) => setTimeout(resolve, 100))
+          continue
+        }
+        throw new Error("User not authenticated")
+      }
 
-    if (retryCount < maxRetries) {
-      await new Promise((resolve) => setTimeout(resolve, 200 * retryCount))
+      // Get user's organization from user_profiles
+      const { data: profile, error: profileError } = await supabase
+        .from("user_profiles")
+        .select("organization_id")
+        .eq("id", user.id)
+        .single()
+
+      if (profileError) {
+        console.error("[v0] Profile query error:", profileError.message)
+        throw new Error(`Failed to load user profile: ${profileError.message}`)
+      }
+
+      if (!profile?.organization_id) {
+        console.error("[v0] User has no organization assigned")
+        throw new Error("User organization not found")
+      }
+
+      return { userId: user.id, organizationId: profile.organization_id }
+    } catch (error) {
+      if (attempt >= maxAttempts) throw error
+      console.log(`[v0] Retrying auth (attempt ${attempt + 1}/${maxAttempts})`)
+      await new Promise((resolve) => setTimeout(resolve, 100))
     }
   }
 
-  if (userError || !user) {
-    console.error("[v0] User authentication failed after retries:", userError)
-    throw new Error("User not authenticated - please ensure you are logged in")
-  }
-
-  // Get user's organization from user_profiles
-  const { data: profile, error: profileError } = await supabase
-    .from("user_profiles")
-    .select("organization_id")
-    .eq("id", user.id)
-    .single()
-
-  if (profileError) {
-    console.error("[v0] Profile fetch error:", profileError)
-    throw new Error("Failed to fetch user profile")
-  }
-
-  if (!profile?.organization_id) {
-    throw new Error("User organization not found - please complete organization setup")
-  }
-
-  return profile.organization_id
+  throw new Error("Failed to get user organization after retries")
 }
 
 /**
@@ -147,22 +162,11 @@ export async function registerDocument(input: RegisterDocumentInput) {
     // Validate input
     const validated = RegisterDocumentSchema.parse(input)
 
-    // Get current user's organization (includes auth retry logic)
-    const organizationId = await getCurrentUserOrganization()
+    // Get current user and organization in one call
+    const { userId, organizationId } = await getCurrentUserOrganization()
 
     // Create Supabase client
     const supabase = await createClient()
-
-    // Get current user ID (should succeed since we just authenticated)
-    const {
-      data: { user },
-      error: userError,
-    } = await supabase.auth.getUser()
-
-    if (userError || !user) {
-      console.error("[v0] Failed to get authenticated user for document insertion:", userError)
-      throw new Error("User authentication error during upload")
-    }
 
     // Generate document ID and storage path
     const documentId = crypto.randomUUID()
@@ -186,7 +190,7 @@ export async function registerDocument(input: RegisterDocumentInput) {
         original_filename: validated.original_filename,
         mime_type: validated.mime_type,
         size_bytes: validated.size_bytes,
-        created_by: user.id,
+        created_by: userId,
       })
       .select()
       .single()
@@ -195,8 +199,6 @@ export async function registerDocument(input: RegisterDocumentInput) {
       console.error("[v0] Document registration error:", insertError)
       throw new Error(`Failed to register document: ${insertError.message}`)
     }
-
-    console.log("[v0] Document registered successfully:", documentId)
 
     return {
       success: true,
