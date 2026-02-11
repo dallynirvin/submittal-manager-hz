@@ -40,7 +40,6 @@ interface ProjectFormData {
   timezone: string
   status: string
   client_reference: string
-  storage_folder_path: string
 }
 
 export default function Projects() {
@@ -65,7 +64,6 @@ export default function Projects() {
     timezone: "America/New_York",
     status: "Active",
     client_reference: "",
-    storage_folder_path: "",
   })
   const [formErrors, setFormErrors] = useState<Partial<Record<keyof ProjectFormData, string>>>({})
 
@@ -211,7 +209,6 @@ export default function Projects() {
         timezone: formData.timezone || null,
         status: formData.status,
         client_reference: formData.client_reference || null,
-        storage_folder_path: formData.storage_folder_path || null,
         organization_id: profile.organization_id,
         total: 0,
         overdue: 0,
@@ -231,7 +228,6 @@ export default function Projects() {
         timezone: "America/New_York",
         status: "Active",
         client_reference: "",
-        storage_folder_path: "",
       })
       setCurrentStep(1)
       setIsDialogOpen(false)
@@ -259,7 +255,6 @@ export default function Projects() {
         timezone: "America/New_York",
         status: "Active",
         client_reference: "",
-        storage_folder_path: "",
       })
       setCurrentStep(1)
       setFormErrors({})
@@ -548,20 +543,6 @@ export default function Projects() {
                       placeholder="e.g., CON-2025-123456"
                       disabled={isSubmitting}
                     />
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="storage-folder">Storage Folder Path</Label>
-                    <Input
-                      id="storage-folder"
-                      value={formData.storage_folder_path}
-                      onChange={(e) => updateFormData("storage_folder_path", e.target.value)}
-                      placeholder="e.g., /Projects/Downtown-Tower"
-                      disabled={isSubmitting}
-                    />
-                    <p className="text-xs text-gray-500 dark:text-gray-400">
-                      Optional path to the cloud storage folder for this project
-                    </p>
                   </div>
 
                   {/* Summary of entered data */}
