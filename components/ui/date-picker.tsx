@@ -7,6 +7,7 @@ import { CalendarIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Calendar } from "@/components/ui/calendar"
+import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 
 interface DatePickerProps {
@@ -28,6 +29,7 @@ export function DatePicker({
   const [open, setOpen] = React.useState(false)
   const [mode, setMode] = React.useState<"calendar" | "yearGrid">("calendar")
   const [displayMonth, setDisplayMonth] = React.useState<Date>(new Date())
+  const [inputValue, setInputValue] = React.useState<string>("")
 
   // Normalize incoming value into a Date (or undefined)
   const dateValue = React.useMemo(() => {
@@ -39,6 +41,15 @@ export function DatePicker({
     }
     return undefined
   }, [value])
+
+  // Update input display when value changes externally
+  React.useEffect(() => {
+    if (dateValue) {
+      setInputValue(format(dateValue, "MM/dd/yyyy"))
+    } else {
+      setInputValue("")
+    }
+  }, [dateValue])
 
   // When the selected date changes, make sure the visible month matches it
   React.useEffect(() => {
@@ -94,21 +105,76 @@ export function DatePicker({
     setMode("calendar")
   }
 
+  // Handle manual date input
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const val = e.target.value
+    setInputValue(val)
+
+    // Try to parse and validate the date
+    if (val.trim() === "") {
+      onChange("")
+      return
+    }
+
+    // Support multiple formats: MM/DD/YYYY, MM-DD-YYYY, MMDDYYYY
+    let month: number | null = null
+    let day: number | null = null
+    let year: number | null = null
+
+    if (val.includes("/") || val.includes("-")) {
+      const parts = val.split(/[\/-]/)
+      if (parts.length === 3) {
+        month = parseInt(parts[0], 10)
+        day = parseInt(parts[1], 10)
+        year = parseInt(parts[2], 10)
+      }
+    } else if (val.length === 8 && /^\d{8}$/.test(val)) {
+      // MMDDYYYY format
+      month = parseInt(val.substring(0, 2), 10)
+      day = parseInt(val.substring(2, 4), 10)
+      year = parseInt(val.substring(4, 8), 10)
+    }
+
+    if (month !== null && day !== null && year !== null) {
+      // Validate month and day ranges
+      if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+        // Create date and check if it's valid
+        const testDate = new Date(year, month - 1, day)
+        if (testDate.getMonth() === month - 1) {
+          // Month is valid (catches Feb 30, etc.)
+          const formattedYear = year.toString().padStart(4, "0")
+          const formattedMonth = String(month).padStart(2, "0")
+          const formattedDay = String(day).padStart(2, "0")
+          onChange(`${formattedYear}-${formattedMonth}-${formattedDay}`)
+          setDisplayMonth(new Date(year, month - 1, 1))
+        }
+      }
+    }
+  }
+
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button
-          variant="outline"
-          className={cn(
-            "w-full justify-start text-left font-normal h-10",
-            !dateValue && "text-muted-foreground",
-            className,
-          )}
-          disabled={disabled}
-        >
-          <CalendarIcon className="mr-2 h-4 w-4" />
-          {dateValue ? format(dateValue, "MMM dd, yyyy") : <span>{placeholder}</span>}
-        </Button>
+        <div className="relative">
+          <Input
+            type="text"
+            value={inputValue}
+            onChange={handleInputChange}
+            placeholder={placeholder}
+            disabled={disabled}
+            className={cn("pr-10", className)}
+            autoComplete="off"
+          />
+          <button
+            type="button"
+            onClick={() => !disabled && setOpen(true)}
+            disabled={disabled}
+            className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+            aria-label="Open calendar"
+          >
+            <CalendarIcon className="h-4 w-4" />
+          </button>
+        </div>
       </PopoverTrigger>
 
       {/* Lock the popover below the input and stop it from "flipping" */}
@@ -155,7 +221,7 @@ export function DatePicker({
               </button>
             </div>
 
-            {/* Calendar grid. We hide its internal header/nav so there’s no "ghost" month. */}
+            {/* Calendar grid. We hide its internal header/nav so there's no "ghost" month. */}
             <Calendar
               mode="single"
               month={displayMonth}
