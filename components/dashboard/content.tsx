@@ -388,6 +388,11 @@ export default function Content() {
     setError(null)
 
     try {
+      // Validate required fields
+      if (!formData.project || formData.project.trim() === "") {
+        throw new Error("Please select a project")
+      }
+
       if (!formData.anchor_date || formData.anchor_date.trim() === "") {
         throw new Error("Please select an anchor date")
       }
@@ -408,13 +413,22 @@ export default function Content() {
         throw new Error("Unable to determine your organization. Please try refreshing the page.")
       }
 
-      const { data: projectData } = await supabase.from("projects").select("id").eq("name", formData.project).single()
+      // Get project ID from selected project name
+      const { data: projectData, error: projectError } = await supabase
+        .from("projects")
+        .select("id")
+        .eq("name", formData.project)
+        .single()
+
+      if (projectError || !projectData?.id) {
+        throw new Error("Selected project not found. Please refresh and try again.")
+      }
 
       const { error } = await supabase.from("submittals").insert([
         {
           title: formData.title,
           project: formData.project,
-          project_id: projectData?.id,
+          project_id: projectData.id,
           organization_id: organizationId,
           due_date: dueDate.toISOString().split("T")[0],
           anchor_date: formData.anchor_date,
