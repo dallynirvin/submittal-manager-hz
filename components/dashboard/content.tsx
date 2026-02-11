@@ -140,12 +140,30 @@ export default function Content() {
     const supabase = createBrowserClient()
 
     try {
-      const {
-        data: { user },
-        error: userError,
-      } = await supabase.auth.getUser()
+      // Get current user with retry logic
+      let user = null
+      let userError = null
+      let retryCount = 0
+      const maxRetries = 3
+
+      while (retryCount < maxRetries && !user) {
+        try {
+          const response = await supabase.auth.getUser()
+          user = response.data?.user
+          userError = response.error
+          if (!userError) break
+        } catch (err) {
+          console.error(`[v0] Auth fetch attempt ${retryCount + 1} failed:`, err)
+          userError = err as any
+          retryCount++
+          if (retryCount < maxRetries) {
+            await new Promise((resolve) => setTimeout(resolve, 500 * retryCount))
+          }
+        }
+      }
 
       if (userError || !user) {
+        console.error("[v0] Auth error after retries:", userError)
         throw new Error("You must be signed in to view the dashboard")
       }
 
