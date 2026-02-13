@@ -42,6 +42,9 @@ import { useState, useMemo, useEffect } from "react"
 import { createClient as createBrowserClient } from "@/lib/supabase/client"
 import { calculateDueDate, calculateDaysUntilDue, formatDate } from "@/lib/utils/date-helpers"
 
+// Module-level Supabase client (singleton reuse)
+const supabase = createBrowserClient()
+
 const KPICard = ({ icon: Icon, label, value, trend, subtext, variant = "default", isRefreshing = false }: any) => {
   const variants: any = {
     default: "bg-white dark:bg-[#1a1a1f] border-blue-200 dark:border-blue-900/30",
@@ -137,33 +140,16 @@ export default function Content() {
 
   const fetchData = async () => {
     setError(null)
-    const supabase = createBrowserClient()
 
     try {
-      // Get current user with retry logic
-      let user = null
-      let userError = null
-      let retryCount = 0
-      const maxRetries = 3
-
-      while (retryCount < maxRetries && !user) {
-        try {
-          const response = await supabase.auth.getUser()
-          user = response.data?.user
-          userError = response.error
-          if (!userError) break
-        } catch (err) {
-          console.error(`[v0] Auth fetch attempt ${retryCount + 1} failed:`, err)
-          userError = err as any
-          retryCount++
-          if (retryCount < maxRetries) {
-            await new Promise((resolve) => setTimeout(resolve, 500 * retryCount))
-          }
-        }
-      }
+      // Get current user (no retry loop - rely on singleton stability)
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser()
 
       if (userError || !user) {
-        console.error("[v0] Auth error after retries:", userError)
+        console.error("[v0] Auth error:", userError)
         throw new Error("You must be signed in to view the dashboard")
       }
 
@@ -407,8 +393,6 @@ export default function Content() {
 
       const dueDate = calculateDueDate(formData.anchor_date, leadTimeDays)
 
-      const supabase = createBrowserClient()
-
       if (!organizationId) {
         throw new Error("Unable to determine your organization. Please try refreshing the page.")
       }
@@ -475,8 +459,6 @@ export default function Content() {
     setIsSubmitting(true)
 
     try {
-      const supabase = createBrowserClient()
-
       const { error } = await supabase.from("submittals").delete().eq("id", submittalToDelete.id)
 
       if (error) {

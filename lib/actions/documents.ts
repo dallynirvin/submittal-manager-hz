@@ -46,69 +46,46 @@ type GetSignedUrlInput = z.infer<typeof GetSignedUrlSchema>
 
 /**
  * Get the current user's organization ID
- * Retries once if cookies aren't immediately available (session refresh edge case)
+ * Single attempt - rely on middleware having already validated auth
  * @returns userId and organizationId or throws error if not found
  */
 async function getCurrentUserOrganization(): Promise<{ userId: string; organizationId: string }> {
-  let attempt = 0
-  const maxAttempts = 2
+  const supabase = await createClient()
 
-  while (attempt < maxAttempts) {
-    attempt++
-    try {
-      const supabase = await createClient()
+  // Get current user (single attempt - middleware should have already validated)
+  const {
+    data: { user },
+    error: userError,
+  } = await supabase.auth.getUser()
 
-      // Get current user
-      const {
-        data: { user },
-        error: userError,
-      } = await supabase.auth.getUser()
-
-      if (userError) {
-        console.error(`[v0] Auth attempt ${attempt} failed:`, userError.message)
-        if (attempt < maxAttempts) {
-          // Wait briefly before retry to allow session to stabilize
-          await new Promise((resolve) => setTimeout(resolve, 100))
-          continue
-        }
-        throw new Error(`Authentication failed: ${userError.message}`)
-      }
-
-      if (!user) {
-        console.error("[v0] No authenticated user found")
-        if (attempt < maxAttempts) {
-          await new Promise((resolve) => setTimeout(resolve, 100))
-          continue
-        }
-        throw new Error("User not authenticated")
-      }
-
-      // Get user's organization from user_profiles
-      const { data: profile, error: profileError } = await supabase
-        .from("user_profiles")
-        .select("organization_id")
-        .eq("id", user.id)
-        .single()
-
-      if (profileError) {
-        console.error("[v0] Profile query error:", profileError.message)
-        throw new Error(`Failed to load user profile: ${profileError.message}`)
-      }
-
-      if (!profile?.organization_id) {
-        console.error("[v0] User has no organization assigned")
-        throw new Error("User organization not found")
-      }
-
-      return { userId: user.id, organizationId: profile.organization_id }
-    } catch (error) {
-      if (attempt >= maxAttempts) throw error
-      console.log(`[v0] Retrying auth (attempt ${attempt + 1}/${maxAttempts})`)
-      await new Promise((resolve) => setTimeout(resolve, 100))
-    }
+  if (userError) {
+    console.error("[v0] Auth error:", userError.message)
+    throw new Error(`Authentication failed: ${userError.message}`)
   }
 
-  throw new Error("Failed to get user organization after retries")
+  if (!user) {
+    console.error("[v0] No authenticated user found")
+    throw new Error("User not authenticated")
+  }
+
+  // Get user's organization from user_profiles
+  const { data: profile, error: profileError } = await supabase
+    .from("user_profiles")
+    .select("organization_id")
+    .eq("id", user.id)
+    .single()
+
+  if (profileError) {
+    console.error("[v0] Profile query error:", profileError.message)
+    throw new Error(`Failed to load user profile: ${profileError.message}`)
+  }
+
+  if (!profile?.organization_id) {
+    console.error("[v0] User has no organization assigned")
+    throw new Error("User organization not found")
+  }
+
+  return { userId: user.id, organizationId: profile.organization_id }
 }
 
 /**
