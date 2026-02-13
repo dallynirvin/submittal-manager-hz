@@ -45,47 +45,95 @@ type GetSignedUrlInput = z.infer<typeof GetSignedUrlSchema>
 // ============================================================================
 
 /**
- * Get the current user's organization ID
- * Single attempt - rely on middleware having already validated auth
+ * Detect if error is a 429 rate limit
+ */
+function isRateLimitError(error: any): boolean {
+  const message = error?.message || String(error)
+  return (
+    message.includes("Too Many Requests") ||
+    message.includes("429") ||
+    message.includes("rate limit") ||
+    message.includes("Unexpected token 'T'")
+  )
+}
+
+/**
+ * Get the current user's organization ID with exponential backoff for 429 errors
  * @returns userId and organizationId or throws error if not found
  */
 async function getCurrentUserOrganization(): Promise<{ userId: string; organizationId: string }> {
-  const supabase = await createClient()
+  const maxRetries = 3
+  let attempt = 0
 
-  // Get current user (single attempt - middleware should have already validated)
-  const {
-    data: { user },
-    error: userError,
-  } = await supabase.auth.getUser()
+  while (attempt < maxRetries) {
+    try {
+      const supabase = await createClient()
 
-  if (userError) {
-    console.error("[v0] Auth error:", userError.message)
-    throw new Error(`Authentication failed: ${userError.message}`)
+      // Get current user
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser()
+
+      if (userError) {
+        // Check for rate limit error
+        if (isRateLimitError(userError)) {
+          const backoffMs = Math.pow(2, attempt) * 1000 // 1s, 2s, 4s
+          console.log(`[v0] Auth rate limited, waiting ${backoffMs}ms before retry ${attempt + 1}/${maxRetries}`)
+          await new Promise((resolve) => setTimeout(resolve, backoffMs))
+          attempt++
+          continue
+        }
+        console.error("[v0] Auth error:", userError.message)
+        throw new Error("Rate limited. Please wait a moment and try again.")
+      }
+
+      if (!user) {
+        console.error("[v0] No authenticated user found")
+        throw new Error("User not authenticated")
+      }
+
+      // Get user's organization from user_profiles
+      const { data: profile, error: profileError } = await supabase
+        .from("user_profiles")
+        .select("organization_id")
+        .eq("id", user.id)
+        .single()
+
+      if (profileError) {
+        // Check for rate limit error
+        if (isRateLimitError(profileError)) {
+          const backoffMs = Math.pow(2, attempt) * 1000
+          console.log(`[v0] Profile rate limited, waiting ${backoffMs}ms before retry ${attempt + 1}/${maxRetries}`)
+          await new Promise((resolve) => setTimeout(resolve, backoffMs))
+          attempt++
+          continue
+        }
+        console.error("[v0] Profile query error:", profileError.message)
+        throw new Error(`Failed to load user profile: ${profileError.message}`)
+      }
+
+      if (!profile?.organization_id) {
+        console.error("[v0] User has no organization assigned")
+        throw new Error("User organization not found")
+      }
+
+      return { userId: user.id, organizationId: profile.organization_id }
+    } catch (error) {
+      // If it's a rate limit error and we haven't exhausted retries, continue loop
+      if (isRateLimitError(error) && attempt < maxRetries - 1) {
+        const backoffMs = Math.pow(2, attempt) * 1000
+        console.log(`[v0] Rate limited (catch), waiting ${backoffMs}ms before retry ${attempt + 1}/${maxRetries}`)
+        await new Promise((resolve) => setTimeout(resolve, backoffMs))
+        attempt++
+        continue
+      }
+      // Otherwise, rethrow
+      throw error
+    }
   }
 
-  if (!user) {
-    console.error("[v0] No authenticated user found")
-    throw new Error("User not authenticated")
-  }
-
-  // Get user's organization from user_profiles
-  const { data: profile, error: profileError } = await supabase
-    .from("user_profiles")
-    .select("organization_id")
-    .eq("id", user.id)
-    .single()
-
-  if (profileError) {
-    console.error("[v0] Profile query error:", profileError.message)
-    throw new Error(`Failed to load user profile: ${profileError.message}`)
-  }
-
-  if (!profile?.organization_id) {
-    console.error("[v0] User has no organization assigned")
-    throw new Error("User organization not found")
-  }
-
-  return { userId: user.id, organizationId: profile.organization_id }
+  throw new Error("Rate limited after multiple retries. Please wait before uploading.")
 }
 
 /**
