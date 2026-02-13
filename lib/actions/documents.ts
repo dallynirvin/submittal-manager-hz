@@ -187,7 +187,7 @@ export async function registerDocument(input: RegisterDocumentInput) {
     // Validate input
     const validated = RegisterDocumentSchema.parse(input)
 
-    // Get current user and organization in one call
+    // Get current user and organization with rate limit handling
     const { userId, organizationId } = await getCurrentUserOrganization()
 
     // Create Supabase client
@@ -201,6 +201,8 @@ export async function registerDocument(input: RegisterDocumentInput) {
       validated.original_filename,
       validated.submittal_id,
     )
+
+    console.log(`[v0] registerDocument called for: ${validated.original_filename}`)
 
     // Insert document record
     const { data: document, error: insertError } = await supabase
@@ -221,6 +223,10 @@ export async function registerDocument(input: RegisterDocumentInput) {
       .single()
 
     if (insertError) {
+      // Check for rate limit on insert
+      if (isRateLimitError(insertError)) {
+        throw new Error("RATE_LIMITED")
+      }
       console.error("[v0] Document registration error:", insertError)
       throw new Error(`Failed to register document: ${insertError.message}`)
     }
@@ -235,6 +241,16 @@ export async function registerDocument(input: RegisterDocumentInput) {
       },
     }
   } catch (error) {
+    // Detect rate limit errors and return special code
+    if (error instanceof Error && (error.message.includes("RATE_LIMITED") || isRateLimitError(error))) {
+      console.log("[v0] Rate limit detected in registerDocument")
+      return {
+        success: false,
+        error: "RATE_LIMITED",
+        retryAfterMs: 60000,
+      }
+    }
+
     console.error("[v0] registerDocument error:", error)
     return {
       success: false,

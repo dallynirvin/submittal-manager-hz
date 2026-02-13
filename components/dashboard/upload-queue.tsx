@@ -18,7 +18,7 @@ type UploadStatus = "queued" | "registering" | "uploading" | "success" | "failed
 interface QueuedFile {
   id: string
   file: File
-  fingerprint: string // Unique file identifier for deduplication
+  fingerprint: string
   status: UploadStatus
   error?: string
   documentId?: string
@@ -41,23 +41,22 @@ interface UploadQueueProps {
 
 const ALLOWED_MIME_TYPES = [
   "application/pdf",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document", // .docx
-  "application/msword", // .doc
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", // .xlsx
-  "application/vnd.ms-excel", // .xls
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.ms-excel",
   "text/csv",
   "text/plain",
 ]
 
-const MAX_FILE_SIZE = 50 * 1024 * 1024 // 50MB
+const MAX_FILE_SIZE = 50 * 1024 * 1024
 
 const CONCURRENCY_CONFIG = {
-  submittal: 3, // Reduced from 8 to avoid rate limiting
-  bulk: 2,      // Reduced from 5
+  submittal: 2,
+  bulk: 1,
 }
 
-const MAX_RETRY_ATTEMPTS = 3
-const RATE_LIMIT_BACKOFF_MS = 2000
+const MAX_RETRY_ATTEMPTS = 2
 
 // ============================================================================
 // HELPER FUNCTIONS
@@ -83,16 +82,40 @@ export function UploadQueue({
   const [queuedFiles, setQueuedFiles] = useState<QueuedFile[]>([])
   const [isDragging, setIsDragging] = useState(false)
   const [isRateLimited, setIsRateLimited] = useState(false)
+  const [rateLimitCountdown, setRateLimitCountdown] = useState(0)
   
-  // Refs to prevent duplicate processing
   const activeUploadsRef = useRef(0)
   const processingRef = useRef(false)
   const seenFingerprintsRef = useRef<Set<string>>(new Set())
   const didInitRef = useRef(false)
+  const registerDocumentCountRef = useRef(0)
+  const lastLogTimeRef = useRef(0)
 
   const maxConcurrency = CONCURRENCY_CONFIG[context]
 
-  // Validate file on client side
+  // Countdown timer
+  useEffect(() => {
+    if (rateLimitCountdown > 0) {
+      const timer = setTimeout(() => {
+        setRateLimitCountdown((prev) => prev - 1)
+      }, 1000)
+      return () => clearTimeout(timer)
+    } else if (isRateLimited && rateLimitCountdown === 0) {
+      setIsRateLimited(false)
+    }
+  }, [rateLimitCountdown, isRateLimited])
+
+  // Log rate monitoring
+  const logRegisterDocumentCall = useCallback(() => {
+    registerDocumentCountRef.current++
+    const now = Date.now()
+    if (process.env.NODE_ENV === "development" && now - lastLogTimeRef.current > 5000) {
+      console.log(`[v0] registerDocument calls in last 5s: ${registerDocumentCountRef.current}`)
+      registerDocumentCountRef.current = 0
+      lastLogTimeRef.current = now
+    }
+  }, [])
+
   const validateFile = (file: File): { valid: boolean; error?: string } => {
     if (!ALLOWED_MIME_TYPES.includes(file.type)) {
       return {
@@ -100,15 +123,12 @@ export function UploadQueue({
         error: "Invalid file type. Only PDF, Word, Excel, CSV, and TXT files are allowed.",
       }
     }
-
     if (file.size > MAX_FILE_SIZE) {
       return { valid: false, error: `File too large. Maximum size is 50MB.` }
     }
-
     return { valid: true }
   }
 
-  // Upload single file with full lifecycle
   const uploadFile = useCallback(
     async (queuedFile: QueuedFile) => {
       if (process.env.NODE_ENV === "development") {
@@ -119,7 +139,6 @@ export function UploadQueue({
       let documentId: string | undefined
 
       try {
-        // Update status: registering
         setQueuedFiles((prev) =>
           prev.map((f) => 
             f.id === queuedFile.id 
@@ -128,7 +147,8 @@ export function UploadQueue({
           )
         )
 
-        // Register document metadata with server
+        logRegisterDocumentCall()
+
         const registerResult = await registerDocument({
           original_filename: queuedFile.file.name,
           mime_type: queuedFile.file.type as any,
@@ -138,11 +158,25 @@ export function UploadQueue({
         })
 
         if (!registerResult.success || !registerResult.data) {
-          // Check if rate limited
-          if (registerResult.error?.includes("429") || registerResult.error?.includes("Too Many")) {
+          if (registerResult.error === "RATE_LIMITED" || 
+              registerResult.error?.includes("429") || 
+              registerResult.error?.includes("Too Many") ||
+              registerResult.error?.includes("Rate limited")) {
+            
+            const retryAfter = (registerResult as any).retryAfterMs || 60000
             setIsRateLimited(true)
-            setTimeout(() => setIsRateLimited(false), RATE_LIMIT_BACKOFF_MS)
-            throw new Error("Rate limited. Please wait a moment and try again.")
+            setRateLimitCountdown(Math.floor(retryAfter / 1000))
+            
+            console.log(`[v0] Rate limited - pausing queue for ${retryAfter}ms`)
+            
+            setQueuedFiles((prev) =>
+              prev.map((f) => 
+                f.id === queuedFile.id 
+                  ? { ...f, status: "queued" } 
+                  : f
+              )
+            )
+            return
           }
           
           throw new Error(registerResult.error || "Failed to register document")
@@ -155,7 +189,6 @@ export function UploadQueue({
           console.log("[v0] Registered document:", documentId)
         }
 
-        // Update with document metadata
         setQueuedFiles((prev) =>
           prev.map((f) =>
             f.id === queuedFile.id
@@ -164,7 +197,6 @@ export function UploadQueue({
           )
         )
 
-        // Upload file to Supabase Storage
         const { error: uploadError } = await supabase.storage
           .from(bucket)
           .upload(path, queuedFile.file, {
@@ -180,21 +212,17 @@ export function UploadQueue({
           console.log("[v0] Upload successful:", queuedFile.file.name)
         }
 
-        // Success
         setQueuedFiles((prev) =>
           prev.map((f) => (f.id === queuedFile.id ? { ...f, status: "success" } : f))
         )
 
-        // Trigger completion callback
         if (onComplete) {
           setTimeout(() => onComplete(), 100)
         }
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : "Unknown error"
-
         console.error("[v0] Upload error:", errorMessage)
 
-        // Cleanup orphan metadata if we registered but upload failed
         if (documentId) {
           try {
             await deleteDocument(documentId)
@@ -206,7 +234,6 @@ export function UploadQueue({
           }
         }
 
-        // Mark as failed
         setQueuedFiles((prev) =>
           prev.map((f) =>
             f.id === queuedFile.id ? { ...f, status: "failed", error: errorMessage } : f
@@ -214,17 +241,15 @@ export function UploadQueue({
         )
       }
     },
-    [submittalId, projectId, onComplete]
+    [submittalId, projectId, onComplete, logRegisterDocumentCall]
   )
 
-  // Process queue with concurrency control
   const processQueue = useCallback(() => {
     if (processingRef.current) return
     if (isRateLimited) return
 
     processingRef.current = true
 
-    // Find next queued file
     const nextFile = queuedFiles.find((f) => f.status === "queued")
     
     if (nextFile && activeUploadsRef.current < maxConcurrency) {
@@ -234,11 +259,9 @@ export function UploadQueue({
         console.log("[v0] Processing queue item:", nextFile.file.name, "Active uploads:", activeUploadsRef.current)
       }
 
-      // Start upload (non-blocking)
       uploadFile(nextFile).finally(() => {
         activeUploadsRef.current--
         processingRef.current = false
-        // Recursively process next item
         processQueue()
       })
     } else {
@@ -246,9 +269,7 @@ export function UploadQueue({
     }
   }, [queuedFiles, maxConcurrency, uploadFile, isRateLimited])
 
-  // Trigger queue processing when files are added or status changes
   useEffect(() => {
-    // Prevent double-invocation in React Strict Mode
     if (!didInitRef.current) {
       didInitRef.current = true
       return
@@ -260,7 +281,6 @@ export function UploadQueue({
     }
   }, [queuedFiles, processQueue, isRateLimited])
 
-  // Add files to queue with deduplication
   const addFiles = useCallback((files: FileList | File[]) => {
     const fileArray = Array.from(files)
     const newQueuedFiles: QueuedFile[] = []
@@ -268,7 +288,6 @@ export function UploadQueue({
     for (const file of fileArray) {
       const fingerprint = createFileFingerprint(file)
 
-      // Check if already in queue or processed
       if (seenFingerprintsRef.current.has(fingerprint)) {
         if (process.env.NODE_ENV === "development") {
           console.log("[v0] Skipping duplicate file:", file.name)
@@ -277,7 +296,6 @@ export function UploadQueue({
       }
 
       const validation = validateFile(file)
-
       seenFingerprintsRef.current.add(fingerprint)
 
       newQueuedFiles.push({
@@ -298,12 +316,10 @@ export function UploadQueue({
     }
   }, [])
 
-  // Retry failed upload
   const retryFile = useCallback((fileId: string) => {
     setQueuedFiles((prev) =>
       prev.map((f) => {
         if (f.id === fileId) {
-          // Check retry limit
           if (f.attemptCount >= MAX_RETRY_ATTEMPTS) {
             toast({
               title: "Max retries reached",
@@ -319,7 +335,6 @@ export function UploadQueue({
     )
   }, [toast])
 
-  // Remove file from queue
   const removeFile = useCallback((fileId: string) => {
     setQueuedFiles((prev) => {
       const file = prev.find((f) => f.id === fileId)
@@ -330,7 +345,6 @@ export function UploadQueue({
     })
   }, [])
 
-  // Clear completed files
   const clearCompleted = useCallback(() => {
     setQueuedFiles((prev) => {
       const completed = prev.filter((f) => f.status === "success")
@@ -339,7 +353,6 @@ export function UploadQueue({
     })
   }, [])
 
-  // Drag and drop handlers
   const handleDragEnter = (e: React.DragEvent) => {
     e.preventDefault()
     e.stopPropagation()
@@ -368,13 +381,11 @@ export function UploadQueue({
     }
   }
 
-  // File input change handler
   const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files
     if (files && files.length > 0) {
       addFiles(files)
     }
-    // Reset input so same file can be selected again
     e.target.value = ""
   }
 
@@ -388,16 +399,35 @@ export function UploadQueue({
 
   return (
     <div className={cn("space-y-3", className)}>
-      {/* Rate limit warning */}
       {isRateLimited && (
         <div className="bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800 rounded-lg p-3">
-          <p className="text-sm text-amber-800 dark:text-amber-200">
-            Rate limited. Waiting before continuing uploads...
-          </p>
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-sm font-medium text-amber-800 dark:text-amber-200">
+                Rate limited - Queue paused
+              </p>
+              <p className="text-xs text-amber-700 dark:text-amber-300 mt-1">
+                {rateLimitCountdown > 0 
+                  ? `Resuming in ${rateLimitCountdown} seconds...` 
+                  : "Resuming..."}
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setIsRateLimited(false)
+                setRateLimitCountdown(0)
+              }}
+              className="h-8"
+            >
+              Resume now
+            </Button>
+          </div>
         </div>
       )}
 
-      {/* Drop zone */}
       <div
         onDragEnter={handleDragEnter}
         onDragLeave={handleDragLeave}
@@ -440,7 +470,6 @@ export function UploadQueue({
         </div>
       </div>
 
-      {/* Stats and controls */}
       {stats.total > 0 && (
         <div className="flex items-center justify-between text-xs text-gray-600 dark:text-gray-400">
           <div className="flex items-center gap-3">
@@ -468,7 +497,6 @@ export function UploadQueue({
         </div>
       )}
 
-      {/* File list */}
       {queuedFiles.length > 0 && (
         <div className="space-y-2 max-h-60 overflow-y-auto">
           {queuedFiles.map((queuedFile) => (
@@ -476,7 +504,6 @@ export function UploadQueue({
               key={queuedFile.id}
               className="flex items-center gap-2 p-2 rounded border border-gray-200 dark:border-gray-700 text-sm"
             >
-              {/* Status icon */}
               <div className="flex-shrink-0">
                 {queuedFile.status === "success" && (
                   <Check className="w-4 h-4 text-green-600" />
@@ -492,7 +519,6 @@ export function UploadQueue({
                 )}
               </div>
 
-              {/* File info */}
               <div className="flex-1 min-w-0">
                 <p className="font-medium text-gray-900 dark:text-gray-100 truncate">
                   {queuedFile.file.name}
@@ -506,7 +532,6 @@ export function UploadQueue({
                 </p>
               </div>
 
-              {/* Actions */}
               <div className="flex items-center gap-1 flex-shrink-0">
                 {queuedFile.status === "failed" && (
                   <Button
