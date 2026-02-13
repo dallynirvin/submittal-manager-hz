@@ -1,7 +1,6 @@
 "use client"
 
 import React from "react"
-
 import { useState, useCallback, useRef, useEffect } from "react"
 import { Upload, X, RefreshCw, Check, AlertCircle, Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -19,12 +18,13 @@ type UploadStatus = "queued" | "registering" | "uploading" | "success" | "failed
 interface QueuedFile {
   id: string
   file: File
+  fingerprint: string // Unique file identifier for deduplication
   status: UploadStatus
   error?: string
   documentId?: string
   bucket?: string
   path?: string
-  progress?: number
+  attemptCount: number
 }
 
 interface UploadQueueProps {
@@ -52,8 +52,19 @@ const ALLOWED_MIME_TYPES = [
 const MAX_FILE_SIZE = 50 * 1024 * 1024 // 50MB
 
 const CONCURRENCY_CONFIG = {
-  submittal: 8,
-  bulk: 5,
+  submittal: 3, // Reduced from 8 to avoid rate limiting
+  bulk: 2,      // Reduced from 5
+}
+
+const MAX_RETRY_ATTEMPTS = 3
+const RATE_LIMIT_BACKOFF_MS = 2000
+
+// ============================================================================
+// HELPER FUNCTIONS
+// ============================================================================
+
+function createFileFingerprint(file: File): string {
+  return `${file.name}:${file.size}:${file.lastModified}:${file.type}`
 }
 
 // ============================================================================
@@ -71,8 +82,13 @@ export function UploadQueue({
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [queuedFiles, setQueuedFiles] = useState<QueuedFile[]>([])
   const [isDragging, setIsDragging] = useState(false)
+  const [isRateLimited, setIsRateLimited] = useState(false)
+  
+  // Refs to prevent duplicate processing
   const activeUploadsRef = useRef(0)
   const processingRef = useRef(false)
+  const seenFingerprintsRef = useRef<Set<string>>(new Set())
+  const didInitRef = useRef(false)
 
   const maxConcurrency = CONCURRENCY_CONFIG[context]
 
@@ -95,13 +111,21 @@ export function UploadQueue({
   // Upload single file with full lifecycle
   const uploadFile = useCallback(
     async (queuedFile: QueuedFile) => {
+      if (process.env.NODE_ENV === "development") {
+        console.log("[v0] Starting upload for:", queuedFile.file.name)
+      }
+
       const supabase = createBrowserClient()
       let documentId: string | undefined
 
       try {
         // Update status: registering
         setQueuedFiles((prev) =>
-          prev.map((f) => (f.id === queuedFile.id ? { ...f, status: "registering" } : f))
+          prev.map((f) => 
+            f.id === queuedFile.id 
+              ? { ...f, status: "registering", attemptCount: f.attemptCount + 1 } 
+              : f
+          )
         )
 
         // Register document metadata with server
@@ -114,11 +138,22 @@ export function UploadQueue({
         })
 
         if (!registerResult.success || !registerResult.data) {
+          // Check if rate limited
+          if (registerResult.error?.includes("429") || registerResult.error?.includes("Too Many")) {
+            setIsRateLimited(true)
+            setTimeout(() => setIsRateLimited(false), RATE_LIMIT_BACKOFF_MS)
+            throw new Error("Rate limited. Please wait a moment and try again.")
+          }
+          
           throw new Error(registerResult.error || "Failed to register document")
         }
 
         documentId = registerResult.data.documentId
         const { bucket, path } = registerResult.data
+
+        if (process.env.NODE_ENV === "development") {
+          console.log("[v0] Registered document:", documentId)
+        }
 
         // Update with document metadata
         setQueuedFiles((prev) =>
@@ -141,22 +176,31 @@ export function UploadQueue({
           throw new Error(uploadError.message)
         }
 
+        if (process.env.NODE_ENV === "development") {
+          console.log("[v0] Upload successful:", queuedFile.file.name)
+        }
+
         // Success
         setQueuedFiles((prev) =>
           prev.map((f) => (f.id === queuedFile.id ? { ...f, status: "success" } : f))
         )
 
-        // Trigger completion callback (debounced via setTimeout to batch multiple completions)
+        // Trigger completion callback
         if (onComplete) {
           setTimeout(() => onComplete(), 100)
         }
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : "Unknown error"
 
+        console.error("[v0] Upload error:", errorMessage)
+
         // Cleanup orphan metadata if we registered but upload failed
         if (documentId) {
           try {
             await deleteDocument(documentId)
+            if (process.env.NODE_ENV === "development") {
+              console.log("[v0] Cleaned up orphan document:", documentId)
+            }
           } catch (cleanupError) {
             console.error("[v0] Failed to cleanup orphan document:", cleanupError)
           }
@@ -174,68 +218,125 @@ export function UploadQueue({
   )
 
   // Process queue with concurrency control
-  const processQueue = useCallback(async () => {
+  const processQueue = useCallback(() => {
     if (processingRef.current) return
+    if (isRateLimited) return
+
     processingRef.current = true
 
-    while (true) {
-      // Find next queued file
-      const nextFile = queuedFiles.find((f) => f.status === "queued")
-      
-      if (!nextFile) break
-      if (activeUploadsRef.current >= maxConcurrency) break
-
+    // Find next queued file
+    const nextFile = queuedFiles.find((f) => f.status === "queued")
+    
+    if (nextFile && activeUploadsRef.current < maxConcurrency) {
       activeUploadsRef.current++
+
+      if (process.env.NODE_ENV === "development") {
+        console.log("[v0] Processing queue item:", nextFile.file.name, "Active uploads:", activeUploadsRef.current)
+      }
 
       // Start upload (non-blocking)
       uploadFile(nextFile).finally(() => {
         activeUploadsRef.current--
-        processQueue() // Continue processing
+        processingRef.current = false
+        // Recursively process next item
+        processQueue()
       })
+    } else {
+      processingRef.current = false
+    }
+  }, [queuedFiles, maxConcurrency, uploadFile, isRateLimited])
+
+  // Trigger queue processing when files are added or status changes
+  useEffect(() => {
+    // Prevent double-invocation in React Strict Mode
+    if (!didInitRef.current) {
+      didInitRef.current = true
+      return
     }
 
-    processingRef.current = false
-  }, [queuedFiles, maxConcurrency, uploadFile])
+    const hasQueuedFiles = queuedFiles.some((f) => f.status === "queued")
+    if (hasQueuedFiles && !isRateLimited) {
+      processQueue()
+    }
+  }, [queuedFiles, processQueue, isRateLimited])
 
-  // Trigger queue processing when files are added
-  useEffect(() => {
-    processQueue()
-  }, [queuedFiles, processQueue])
-
-  // Add files to queue
+  // Add files to queue with deduplication
   const addFiles = useCallback((files: FileList | File[]) => {
     const fileArray = Array.from(files)
     const newQueuedFiles: QueuedFile[] = []
 
     for (const file of fileArray) {
+      const fingerprint = createFileFingerprint(file)
+
+      // Check if already in queue or processed
+      if (seenFingerprintsRef.current.has(fingerprint)) {
+        if (process.env.NODE_ENV === "development") {
+          console.log("[v0] Skipping duplicate file:", file.name)
+        }
+        continue
+      }
+
       const validation = validateFile(file)
+
+      seenFingerprintsRef.current.add(fingerprint)
 
       newQueuedFiles.push({
         id: `${Date.now()}-${Math.random().toString(36).substring(7)}`,
         file,
+        fingerprint,
         status: validation.valid ? "queued" : "failed",
         error: validation.error,
+        attemptCount: 0,
       })
     }
 
-    setQueuedFiles((prev) => [...prev, ...newQueuedFiles])
+    if (newQueuedFiles.length > 0) {
+      if (process.env.NODE_ENV === "development") {
+        console.log("[v0] Adding files to queue:", newQueuedFiles.length)
+      }
+      setQueuedFiles((prev) => [...prev, ...newQueuedFiles])
+    }
   }, [])
 
   // Retry failed upload
   const retryFile = useCallback((fileId: string) => {
     setQueuedFiles((prev) =>
-      prev.map((f) => (f.id === fileId ? { ...f, status: "queued", error: undefined } : f))
+      prev.map((f) => {
+        if (f.id === fileId) {
+          // Check retry limit
+          if (f.attemptCount >= MAX_RETRY_ATTEMPTS) {
+            toast({
+              title: "Max retries reached",
+              description: `${f.file.name} has failed ${MAX_RETRY_ATTEMPTS} times. Please try again later.`,
+              variant: "destructive",
+            })
+            return f
+          }
+          return { ...f, status: "queued" as const, error: undefined }
+        }
+        return f
+      })
     )
-  }, [])
+  }, [toast])
 
   // Remove file from queue
   const removeFile = useCallback((fileId: string) => {
-    setQueuedFiles((prev) => prev.filter((f) => f.id !== fileId))
+    setQueuedFiles((prev) => {
+      const file = prev.find((f) => f.id === fileId)
+      if (file) {
+        seenFingerprintsRef.current.delete(file.fingerprint)
+      }
+      return prev.filter((f) => f.id !== fileId)
+    })
   }, [])
 
   // Clear completed files
   const clearCompleted = useCallback(() => {
-    setQueuedFiles((prev) => prev.filter((f) => f.status !== "success"))
+    setQueuedFiles((prev) => {
+      const completed = prev.filter((f) => f.status === "success")
+      completed.forEach((f) => seenFingerprintsRef.current.delete(f.fingerprint))
+      return prev.filter((f) => f.status !== "success")
+    })
   }, [])
 
   // Drag and drop handlers
@@ -287,6 +388,15 @@ export function UploadQueue({
 
   return (
     <div className={cn("space-y-3", className)}>
+      {/* Rate limit warning */}
+      {isRateLimited && (
+        <div className="bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800 rounded-lg p-3">
+          <p className="text-sm text-amber-800 dark:text-amber-200">
+            Rate limited. Waiting before continuing uploads...
+          </p>
+        </div>
+      )}
+
       {/* Drop zone */}
       <div
         onDragEnter={handleDragEnter}
@@ -323,6 +433,7 @@ export function UploadQueue({
             variant="outline"
             size="sm"
             onClick={() => fileInputRef.current?.click()}
+            disabled={isRateLimited}
           >
             Select Files
           </Button>
