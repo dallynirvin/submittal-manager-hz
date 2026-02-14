@@ -196,8 +196,17 @@ export function UploadQueue({
           })
 
         if (uploadError) {
-          // 409 conflict means file already exists - treat as success
-          if (uploadError.message?.includes("409") || uploadError.message?.includes("already exists")) {
+          // Check for 409 conflict - file already exists, treat as success
+          const errorStr = uploadError.message || JSON.stringify(uploadError)
+          const is409 = 
+            errorStr.includes("409") ||
+            errorStr.includes("Duplicate") ||
+            errorStr.includes("already exists") ||
+            (uploadError as any).statusCode === "409" ||
+            (uploadError as any).error === "Duplicate"
+          
+          if (is409) {
+            console.log(`[v0] Storage file already exists, treating as success: ${path}`)
             setQueuedFiles((prev) =>
               prev.map((f) => (f.id === queuedFile.id ? { ...f, status: "success" } : f))
             )
@@ -222,9 +231,31 @@ export function UploadQueue({
           setTimeout(() => onComplete(), 100)
         }
       } catch (error) {
-        const errorMessage = error instanceof Error ? error.message : "Unknown error"
+        const errorMessage = error instanceof Error ? error.message : String(error)
 
-        // Clean up metadata if upload failed
+        // Check if this is a 409 conflict that wasn't caught earlier
+        const is409 = 
+          errorMessage.includes("409") ||
+          errorMessage.includes("Duplicate") ||
+          errorMessage.includes("already exists") ||
+          errorMessage.includes("statusCode")
+        
+        if (is409) {
+          console.log(`[v0] Storage 409 caught in catch block, treating as success: ${errorMessage}`)
+          setQueuedFiles((prev) =>
+            prev.map((f) => (f.id === queuedFile.id ? { ...f, status: "success" } : f))
+          )
+          
+          if (onComplete) {
+            setTimeout(() => onComplete(), 100)
+          }
+          
+          inFlightIdsRef.current.delete(queuedFile.id)
+          return
+        }
+
+        // For real errors, clean up metadata
+        console.error(`[v0] Upload failed for ${queuedFile.file.name}:`, errorMessage)
         try {
           await deleteDocument(queuedFile.documentId)
         } catch (cleanupError) {
