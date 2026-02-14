@@ -51,6 +51,20 @@ function isRateLimitError(error: any): boolean {
   )
 }
 
+/**
+ * Detect if error is a network/offline error
+ */
+function isNetworkError(error: any): boolean {
+  const message = String(error?.message || error || "")
+  return (
+    message.includes("Failed to fetch") ||
+    message.includes("NetworkError") ||
+    message.includes("Load failed") ||
+    message.includes("Network request failed") ||
+    (error?.status === 0 && message.includes("fetch"))
+  )
+}
+
 // Simple in-memory cache for auth within same action invocation
 const authCacheMap = new Map<string, { userId: string; organizationId: string; expiresAt: number }>()
 
@@ -233,6 +247,16 @@ export async function registerDocument(input: RegisterDocumentInput) {
       },
     }
   } catch (error) {
+    // Detect network errors
+    if (isNetworkError(error)) {
+      return {
+        success: false,
+        error: "OFFLINE_OR_NETWORK",
+        message: "No internet connection. Please check your connection and try again.",
+      }
+    }
+
+    // Detect rate limit errors
     if (error instanceof Error && (error.message.includes("RATE_LIMITED") || isRateLimitError(error))) {
       return {
         success: false,

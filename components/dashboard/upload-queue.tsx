@@ -225,6 +225,10 @@ export function UploadQueue({
   })
 
   const [isDragging, setIsDragging] = React.useState(false)
+  const [isOnline, setIsOnline] = React.useState(() => {
+    // Check initial online status
+    return typeof navigator !== "undefined" ? navigator.onLine : true
+  })
   
   // Single-flight scheduler lock
   const schedulerRunningRef = useRef(false)
@@ -244,6 +248,27 @@ export function UploadQueue({
   useEffect(() => {
     stateRef.current = state
   }, [state])
+
+  // Set up online/offline listeners
+  useEffect(() => {
+    const handleOnline = () => {
+      console.log("[v0] Network connection restored")
+      setIsOnline(true)
+    }
+    
+    const handleOffline = () => {
+      console.log("[v0] Network connection lost")
+      setIsOnline(false)
+    }
+
+    window.addEventListener("online", handleOnline)
+    window.addEventListener("offline", handleOffline)
+
+    return () => {
+      window.removeEventListener("online", handleOnline)
+      window.removeEventListener("offline", handleOffline)
+    }
+  }, [])
 
   // Log instrumentation every 5s in dev
   useEffect(() => {
@@ -286,6 +311,17 @@ export function UploadQueue({
     async (queuedFile: QueuedFile) => {
       console.log(`[v0] uploadFile START: ${queuedFile.file.name}, attempt: ${queuedFile.attemptCount}, status: ${queuedFile.status}`)
 
+      // Check if offline before attempting upload
+      if (!isOnline) {
+        console.log("[v0] Offline detected, failing upload")
+        dispatch({ 
+          type: "UPLOAD_FAIL", 
+          fileId: queuedFile.id, 
+          error: "No internet connection. Please reconnect and try again." 
+        })
+        return
+      }
+
       // Circuit breaker: max 2 attempts
       if (queuedFile.attemptCount >= MAX_RETRY_ATTEMPTS) {
         console.log(`[v0] Max retries reached for ${queuedFile.file.name}`)
@@ -312,6 +348,16 @@ export function UploadQueue({
           })
 
           if (!registerResult.success || !registerResult.data) {
+            if (registerResult.error === "OFFLINE_OR_NETWORK") {
+              console.log("[v0] Network error detected, failing upload with offline message")
+              dispatch({ 
+                type: "UPLOAD_FAIL", 
+                fileId: queuedFile.id, 
+                error: (registerResult as any).message || "No internet connection. Please reconnect and try again." 
+              })
+              return
+            }
+            
             if (registerResult.error === "RATE_LIMITED") {
               console.log("[v0] Rate limited, pausing queue")
               dispatch({ type: "PAUSE", durationMs: 30000 })
@@ -389,7 +435,7 @@ export function UploadQueue({
       
       console.log(`[v0] uploadFile END: ${queuedFile.file.name}`)
     },
-    [submittalId, projectId]
+    [submittalId, projectId, isOnline]
   )
 
   // Scheduler: single-flight worker loop using stateRef for latest state
@@ -597,6 +643,18 @@ export function UploadQueue({
 
   return (
     <div className={cn("space-y-3", className)}>
+      {/* Offline banner */}
+      {!isOnline && (
+        <div className="bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-800 rounded-lg p-3">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-red-600 dark:text-red-400 flex-shrink-0" />
+            <p className="text-sm text-red-800 dark:text-red-200">
+              No internet connection. Uploads will resume when you're back online.
+            </p>
+          </div>
+        </div>
+      )}
+
       {state.isPaused && (
         <div className="bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800 rounded-lg p-3">
           <div className="flex items-center justify-between">
