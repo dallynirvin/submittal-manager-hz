@@ -98,7 +98,14 @@ export function DocumentList({ submittalId, className = "", refreshKey = 0 }: Do
     const result = await getSignedDownloadUrl({ document_id: documentId })
 
     if (result.success && result.data) {
-      window.open(result.data.url, "_blank")
+      // Create temporary anchor element to trigger download in same tab
+      const link = document.createElement("a")
+      link.href = result.data.url
+      link.download = filename // Triggers download instead of navigation
+      link.target = "_self"
+      document.body.appendChild(link)
+      link.click()
+      document.body.removeChild(link)
     } else {
       alert(result.error || "Failed to generate download URL")
     }
@@ -196,6 +203,7 @@ export function DocumentList({ submittalId, className = "", refreshKey = 0 }: Do
               </div>
               <div className="flex items-center gap-1 flex-shrink-0">
                 <Button
+                  type="button"
                   variant="ghost"
                   size="sm"
                   onClick={() => handleDownload(doc.id, doc.original_filename)}
@@ -204,6 +212,7 @@ export function DocumentList({ submittalId, className = "", refreshKey = 0 }: Do
                   <Download className="w-4 h-4" />
                 </Button>
                 <Button
+                  type="button"
                   variant="ghost"
                   size="sm"
                   onClick={() => handleDeleteClick(doc.id, doc.original_filename)}
@@ -226,13 +235,17 @@ export function DocumentList({ submittalId, className = "", refreshKey = 0 }: Do
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={isDeleting}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={handleDeleteConfirm}
-              disabled={isDeleting}
-              className="bg-red-600 hover:bg-red-700 focus:ring-red-600"
-            >
-              {isDeleting ? "Deleting..." : "Delete"}
+            <AlertDialogCancel asChild disabled={isDeleting}>
+              <button type="button">Cancel</button>
+            </AlertDialogCancel>
+            <AlertDialogAction asChild disabled={isDeleting}>
+              <button
+                type="button"
+                onClick={handleDeleteConfirm}
+                className="bg-red-600 hover:bg-red-700 focus:ring-red-600"
+              >
+                {isDeleting ? "Deleting..." : "Delete"}
+              </button>
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
