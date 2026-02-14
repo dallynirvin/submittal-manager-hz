@@ -162,14 +162,16 @@ export async function registerDocument(input: RegisterDocumentInput) {
       .single()
 
     // If conflict (23505 unique violation), fetch existing row
-    if (insertError?.code === "23505") {
-      const { data: existing } = await supabase
+    if (insertError?.code === "23505" || insertError?.message?.includes("duplicate key")) {
+      console.log(`[v0] Document ${validated.documentId} already exists, fetching existing row`)
+      
+      const { data: existing, error: fetchError } = await supabase
         .from("documents")
         .select("id, bucket, path, organization_id")
         .eq("id", validated.documentId)
         .single()
 
-      if (existing && existing.organization_id === organizationId) {
+      if (!fetchError && existing && existing.organization_id === organizationId) {
         return {
           success: true,
           data: {
@@ -180,6 +182,10 @@ export async function registerDocument(input: RegisterDocumentInput) {
           },
         }
       }
+      
+      // If fetch failed, this is a real error
+      console.error("[v0] Failed to fetch existing document after conflict:", fetchError)
+      throw new Error("Document conflict - could not retrieve existing document")
     }
 
     if (insertError) {
