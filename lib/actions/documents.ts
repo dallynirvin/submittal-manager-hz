@@ -143,56 +143,36 @@ export async function registerDocument(input: RegisterDocumentInput) {
       validated.submittal_id,
     )
 
-    // Idempotent insert: use provided documentId and handle conflicts
-    let document = null
-    let insertError = null
+    // Idempotent insert: use provided documentId
+    const { data: document, error: insertError } = await supabase
+      .from("documents")
+      .insert({
+        id: validated.documentId,
+        organization_id: organizationId,
+        project_id: validated.project_id,
+        submittal_id: validated.submittal_id,
+        bucket: "submittal-files",
+        path: storagePath,
+        original_filename: validated.original_filename,
+        mime_type: validated.mime_type,
+        size_bytes: validated.size_bytes,
+        created_by: userId,
+      })
+      .select()
+      .maybeSingle()
 
-    try {
-      const result = await supabase
-        .from("documents")
-        .insert({
-          id: validated.documentId,
-          organization_id: organizationId,
-          project_id: validated.project_id,
-          submittal_id: validated.submittal_id,
-          bucket: "submittal-files",
-          path: storagePath,
-          original_filename: validated.original_filename,
-          mime_type: validated.mime_type,
-          size_bytes: validated.size_bytes,
-          created_by: userId,
-        })
-        .select()
-        .single()
-
-      document = result.data
-      insertError = result.error
-    } catch (error: any) {
-      // Catch 409 conflict errors that throw before we can check insertError
-      if (error?.message?.includes("23505") || error?.message?.includes("duplicate key")) {
-        insertError = { code: "23505", message: error.message }
-      } else {
-        throw error
-      }
-    }
-
-    // If conflict (23505 unique violation), fetch existing row and return it
-    if (insertError?.code === "23505") {
-      console.log("[v0] Document conflict detected, fetching existing row:", validated.documentId)
+    // If conflict (23505 unique violation), fetch existing row
+    if (insertError?.code === "23505" || insertError?.message?.includes("duplicate key") || insertError?.message?.includes("23505")) {
+      console.log(`[v0] Document ${validated.documentId} already exists, treating as idempotent success`)
       
+      // Fetch the existing document
       const { data: existing, error: fetchError } = await supabase
         .from("documents")
         .select("id, bucket, path, organization_id")
         .eq("id", validated.documentId)
-        .single()
-
-      if (fetchError) {
-        console.error("[v0] Failed to fetch existing document after conflict:", fetchError)
-        throw new Error("Document conflict - unable to fetch existing record")
-      }
+        .maybeSingle()
 
       if (existing && existing.organization_id === organizationId) {
-        console.log("[v0] Returning existing document:", existing.id)
         return {
           success: true,
           data: {
@@ -203,19 +183,22 @@ export async function registerDocument(input: RegisterDocumentInput) {
           },
         }
       }
-
-      throw new Error("Document conflict - organization mismatch")
+      
+      // If no existing doc found or org mismatch, this is an error
+      console.error("[v0] Document conflict but not found or org mismatch:", { fetchError, existing })
+      throw new Error("Document registration conflict")
     }
 
     if (insertError) {
       if (isRateLimitError(insertError)) {
         throw new Error("RATE_LIMITED")
       }
+      console.error("[v0] Document insert error:", insertError)
       throw new Error(`Failed to register document: ${insertError.message}`)
     }
 
     if (!document) {
-      throw new Error("No document returned from insert")
+      throw new Error("Document was not created")
     }
 
     return {
