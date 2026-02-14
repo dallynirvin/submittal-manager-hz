@@ -33,16 +33,21 @@ export function DocumentList({ submittalId, className = "", refreshKey = 0 }: Do
   const lastSuccessfulDataRef = useRef<any[]>([])
   const lastFetchKeyRef = useRef(0)
 
-  // Fetch only on mount and explicit refresh
+  // Fetch on mount when submittalId is available, and on explicit refresh
   useEffect(() => {
     if (!submittalId) {
       setDocuments([])
       lastSuccessfulDataRef.current = []
+      lastFetchKeyRef.current = 0
       return
     }
 
-    // Only fetch if refreshKey changed (explicit refresh)
-    if (refreshKey === lastFetchKeyRef.current) {
+    // Fetch on mount (initial refreshKey === 0) OR when refreshKey changes (explicit refresh)
+    const shouldFetch =
+      lastFetchKeyRef.current === 0 || // Initial mount
+      refreshKey !== lastFetchKeyRef.current // Explicit refresh
+
+    if (!shouldFetch) {
       return
     }
 

@@ -231,6 +231,7 @@ export function UploadQueue({
   const inFlightIdsRef = useRef<Set<string>>(new Set())
   const seenFingerprintsRef = useRef<Set<string>>(new Set())
   const batchCounterRef = useRef(0)
+  const stateRef = useRef(state) // Always points to latest state
   
   // Dev instrumentation
   const registerCallCountRef = useRef(0)
@@ -238,6 +239,11 @@ export function UploadQueue({
   const lastInstrumentLogRef = useRef(0)
 
   const maxConcurrency = CONCURRENCY[context]
+
+  // Keep stateRef fresh on every render
+  useEffect(() => {
+    stateRef.current = state
+  }, [state])
 
   // Log instrumentation every 5s in dev
   useEffect(() => {
@@ -278,8 +284,11 @@ export function UploadQueue({
   // Upload single file
   const uploadFile = useCallback(
     async (queuedFile: QueuedFile) => {
+      console.log(`[v0] uploadFile START: ${queuedFile.file.name}, attempt: ${queuedFile.attemptCount}, status: ${queuedFile.status}`)
+
       // Circuit breaker: max 2 attempts
       if (queuedFile.attemptCount >= MAX_RETRY_ATTEMPTS) {
+        console.log(`[v0] Max retries reached for ${queuedFile.file.name}`)
         dispatch({ type: "UPLOAD_FAIL", fileId: queuedFile.id, error: "Max retries reached" })
         return
       }
@@ -287,36 +296,48 @@ export function UploadQueue({
       const supabase = createBrowserClient()
 
       try {
-        // Step 1: Register
-        dispatch({ type: "REGISTER_START", fileId: queuedFile.id })
-        registerCallCountRef.current++
+        // Step 1: Register (only if not already registered)
+        if (!queuedFile.bucket || !queuedFile.path) {
+          console.log(`[v0] Registering document: ${queuedFile.file.name}, docId: ${queuedFile.documentId}`)
+          dispatch({ type: "REGISTER_START", fileId: queuedFile.id })
+          registerCallCountRef.current++
 
-        const registerResult = await registerDocument({
-          documentId: queuedFile.documentId,
-          original_filename: queuedFile.file.name,
-          mime_type: queuedFile.file.type as any,
-          size_bytes: queuedFile.file.size,
-          submittal_id: submittalId || null,
-          project_id: projectId || null,
-        })
+          const registerResult = await registerDocument({
+            documentId: queuedFile.documentId,
+            original_filename: queuedFile.file.name,
+            mime_type: queuedFile.file.type as any,
+            size_bytes: queuedFile.file.size,
+            submittal_id: submittalId || null,
+            project_id: projectId || null,
+          })
 
-        if (!registerResult.success || !registerResult.data) {
-          if (registerResult.error === "RATE_LIMITED") {
-            dispatch({ type: "PAUSE", durationMs: 30000 })
-            return
+          if (!registerResult.success || !registerResult.data) {
+            if (registerResult.error === "RATE_LIMITED") {
+              console.log("[v0] Rate limited, pausing queue")
+              dispatch({ type: "PAUSE", durationMs: 30000 })
+              return
+            }
+            throw new Error(registerResult.error || "Failed to register document")
           }
-          throw new Error(registerResult.error || "Failed to register document")
+
+          const { bucket, path } = registerResult.data
+          console.log(`[v0] Registration success: ${queuedFile.file.name}, path: ${path}`)
+          dispatch({ type: "REGISTER_SUCCESS", fileId: queuedFile.id, bucket, path })
+          
+          // Update queuedFile reference for upload step
+          queuedFile.bucket = bucket
+          queuedFile.path = path
+        } else {
+          console.log(`[v0] Skipping registration (already has bucket/path): ${queuedFile.file.name}`)
         }
 
-        const { bucket, path } = registerResult.data
-        dispatch({ type: "REGISTER_SUCCESS", fileId: queuedFile.id, bucket, path })
-
         // Step 2: Upload
+        console.log(`[v0] Starting storage upload: ${queuedFile.file.name}`)
         dispatch({ type: "UPLOAD_START", fileId: queuedFile.id })
 
         const { error: uploadError } = await supabase.storage
-          .from(bucket)
-          .upload(path, queuedFile.file, {
+          .from(queuedFile.bucket!)
+          .upload(queuedFile.path!, queuedFile.file, {
             contentType: queuedFile.file.type,
             upsert: false,
           })
@@ -331,6 +352,7 @@ export function UploadQueue({
             (uploadError as any).statusCode === "409"
 
           if (is409) {
+            console.log(`[v0] Storage 409 (file exists), treating as success: ${queuedFile.file.name}`)
             dispatch({ type: "UPLOAD_SUCCESS", fileId: queuedFile.id })
             return
           }
@@ -338,6 +360,7 @@ export function UploadQueue({
           throw new Error(uploadError.message)
         }
 
+        console.log(`[v0] Upload SUCCESS: ${queuedFile.file.name}`)
         dispatch({ type: "UPLOAD_SUCCESS", fileId: queuedFile.id })
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : String(error)
@@ -348,11 +371,13 @@ export function UploadQueue({
           errorMessage.includes("Duplicate") ||
           errorMessage.includes("already exists")
         ) {
+          console.log(`[v0] Storage 409 caught in catch, treating as success: ${queuedFile.file.name}`)
           dispatch({ type: "UPLOAD_SUCCESS", fileId: queuedFile.id })
           return
         }
 
         // Real error: clean up metadata
+        console.error(`[v0] Upload FAILED: ${queuedFile.file.name}, error: ${errorMessage}`)
         try {
           await deleteDocument(queuedFile.documentId)
         } catch (cleanupError) {
@@ -361,39 +386,51 @@ export function UploadQueue({
 
         dispatch({ type: "UPLOAD_FAIL", fileId: queuedFile.id, error: errorMessage })
       }
+      
+      console.log(`[v0] uploadFile END: ${queuedFile.file.name}`)
     },
     [submittalId, projectId]
   )
 
-  // Scheduler: single-flight worker loop
+  // Scheduler: single-flight worker loop using stateRef for latest state
   const startScheduler = useCallback(() => {
-    if (schedulerRunningRef.current) return
+    if (schedulerRunningRef.current) {
+      console.log("[v0] Scheduler already running, skipping")
+      return
+    }
     schedulerRunningRef.current = true
+    console.log("[v0] Scheduler started")
 
     const processNext = async () => {
+      // Read latest state from ref (not closure)
+      const currentState = stateRef.current
+
       // Stop if paused
-      if (state.isPaused && Date.now() < state.pauseUntil) {
+      if (currentState.isPaused && Date.now() < currentState.pauseUntil) {
+        console.log("[v0] Scheduler paused")
         schedulerRunningRef.current = false
         return
       }
 
       // Unpause if time expired
-      if (state.isPaused && Date.now() >= state.pauseUntil) {
+      if (currentState.isPaused && Date.now() >= currentState.pauseUntil) {
+        console.log("[v0] Pause expired, resuming")
         dispatch({ type: "RESUME" })
       }
 
-      // Get next queued file
-      const nextFile = state.files.find(
+      // Get next queued file from LATEST state
+      const nextFile = currentState.files.find(
         (f) => f.status === "queued" && !inFlightIdsRef.current.has(f.id)
       )
 
       if (!nextFile) {
         // No more work
         schedulerRunningRef.current = false
+        console.log("[v0] Scheduler stopped - no more queued files")
         
-        // Check if batch is complete
-        const allDone = state.files.every((f) => f.status === "success" || f.status === "failed")
-        if (allDone && state.files.length > 0 && onBatchComplete) {
+        // Check if batch is complete using LATEST state
+        const allDone = currentState.files.every((f) => f.status === "success" || f.status === "failed")
+        if (allDone && currentState.files.length > 0 && onBatchComplete) {
           console.log("[v0] Batch complete, calling onBatchComplete")
           setTimeout(() => onBatchComplete(), 100)
         }
@@ -402,11 +439,13 @@ export function UploadQueue({
 
       // Check concurrency
       if (inFlightIdsRef.current.size >= maxConcurrency) {
+        console.log("[v0] Max concurrency reached, scheduler waiting")
         schedulerRunningRef.current = false
         return
       }
 
       // Start upload
+      console.log(`[v0] Scheduler picking up file: ${nextFile.file.name}, status: ${nextFile.status}`)
       inFlightIdsRef.current.add(nextFile.id)
       await uploadFile(nextFile)
       inFlightIdsRef.current.delete(nextFile.id)
@@ -416,15 +455,18 @@ export function UploadQueue({
     }
 
     processNext()
-  }, [state.files, state.isPaused, state.pauseUntil, maxConcurrency, uploadFile, onBatchComplete])
+  }, [maxConcurrency, uploadFile, onBatchComplete])
 
   // Trigger scheduler when files are added or resumed
   useEffect(() => {
     const hasQueuedFiles = state.files.some((f) => f.status === "queued")
-    if (hasQueuedFiles && !state.isPaused && !schedulerRunningRef.current) {
+    const hasInFlightSpace = inFlightIdsRef.current.size < maxConcurrency
+    
+    if (hasQueuedFiles && !state.isPaused && !schedulerRunningRef.current && hasInFlightSpace) {
+      console.log("[v0] Triggering scheduler: queued files exist and not paused")
       startScheduler()
     }
-  }, [state.files, state.isPaused, startScheduler])
+  }, [state.files, state.isPaused, state.batchId, maxConcurrency, startScheduler])
 
   // Add files with deduplication
   const addFiles = useCallback((files: FileList | File[]) => {
