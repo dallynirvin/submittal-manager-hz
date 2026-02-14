@@ -196,17 +196,8 @@ export function UploadQueue({
           })
 
         if (uploadError) {
-          // Check for 409 conflict (file already exists) - treat as success
-          const errorStr = uploadError.message || String(uploadError)
-          const is409 = 
-            errorStr.includes("409") ||
-            errorStr.includes("Duplicate") ||
-            errorStr.includes("already exists") ||
-            (uploadError as any).statusCode === "409"
-          
-          if (is409) {
-            console.log(`[v0] Storage file already exists at ${path}, treating as success`)
-            
+          // 409 conflict means file already exists - treat as success
+          if (uploadError.message?.includes("409") || uploadError.message?.includes("already exists")) {
             setQueuedFiles((prev) =>
               prev.map((f) => (f.id === queuedFile.id ? { ...f, status: "success" } : f))
             )
