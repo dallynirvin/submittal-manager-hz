@@ -23,14 +23,26 @@ export async function updateSession(request: NextRequest) {
 
   // Get authenticated user (if any)
   let user = null
+  let hasOrgId = false
+
   try {
     const {
       data: { user: authUser },
     } = await supabase.auth.getUser()
     user = authUser
+
+    // Fetch profile only once if user exists
+    if (user) {
+      const { data: profile } = await supabase
+        .from("user_profiles")
+        .select("organization_id")
+        .eq("id", user.id)
+        .single()
+      hasOrgId = !!profile?.organization_id
+    }
   } catch (error) {
-    console.error("[v0] Middleware: Auth error:", error)
-    // Continue without user - will handle in route
+    // Fail open on error - let client-side handle auth
+    return supabaseResponse
   }
 
   // Route classification
@@ -41,24 +53,14 @@ export async function updateSession(request: NextRequest) {
 
   // Handle auth pages when user is logged in
   if (isAuthPage && user && !isOrganizationSetup) {
-    try {
-      const { data: profile } = await supabase.from("user_profiles").select("organization_id").eq("id", user.id).single()
-
-      if (!profile?.organization_id) {
-        // User needs to complete organization setup
-        const url = request.nextUrl.clone()
-        url.pathname = "/auth/organization-setup"
-        return NextResponse.redirect(url)
-      } else {
-        // User has completed setup, redirect to dashboard
-        const url = request.nextUrl.clone()
-        url.pathname = "/dashboard"
-        return NextResponse.redirect(url)
-      }
-    } catch (error) {
-      console.error("[v0] Middleware: Profile lookup error:", error)
-      // Continue with response if profile lookup fails
-      return supabaseResponse
+    if (!hasOrgId) {
+      const url = request.nextUrl.clone()
+      url.pathname = "/auth/organization-setup"
+      return NextResponse.redirect(url)
+    } else {
+      const url = request.nextUrl.clone()
+      url.pathname = "/dashboard"
+      return NextResponse.redirect(url)
     }
   }
 
@@ -70,25 +72,15 @@ export async function updateSession(request: NextRequest) {
   // Handle protected routes
   if (isProtectedPath) {
     if (!user) {
-      // Not authenticated - redirect to sign-in
       const url = request.nextUrl.clone()
       url.pathname = "/auth/sign-in"
       return NextResponse.redirect(url)
     }
 
-    // User is authenticated - check organization setup
-    try {
-      const { data: profile } = await supabase.from("user_profiles").select("organization_id").eq("id", user.id).single()
-
-      if (!profile?.organization_id) {
-        // User hasn't completed organization setup
-        const url = request.nextUrl.clone()
-        url.pathname = "/auth/organization-setup"
-        return NextResponse.redirect(url)
-      }
-    } catch (error) {
-      console.error("[v0] Middleware: Protected route profile check failed:", error)
-      // Allow request through - profile data will be fetched client-side with retries
+    if (!hasOrgId) {
+      const url = request.nextUrl.clone()
+      url.pathname = "/auth/organization-setup"
+      return NextResponse.redirect(url)
     }
   }
 
