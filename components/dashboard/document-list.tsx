@@ -1,7 +1,7 @@
 "use client"
 
-import { useState, useEffect } from "react"
-import { FileText, Download, Trash2 } from "lucide-react"
+import { useState, useEffect, useRef } from "react"
+import { FileText, Download, Trash2, RefreshCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   AlertDialog,
@@ -23,18 +23,30 @@ interface DocumentListProps {
 
 export function DocumentList({ submittalId, className = "", refreshKey = 0 }: DocumentListProps) {
   const [documents, setDocuments] = useState<any[]>([])
-  const [isLoading, setIsLoading] = useState(true)
+  const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [documentToDelete, setDocumentToDelete] = useState<{ id: string; filename: string } | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
+  
+  // Keep stale data visible during loading
+  const lastSuccessfulDataRef = useRef<any[]>([])
+  const lastFetchKeyRef = useRef(0)
 
+  // Fetch only on mount and explicit refresh
   useEffect(() => {
     if (!submittalId) {
       setDocuments([])
-      setIsLoading(false)
+      lastSuccessfulDataRef.current = []
       return
     }
+
+    // Only fetch if refreshKey changed (explicit refresh)
+    if (refreshKey === lastFetchKeyRef.current) {
+      return
+    }
+
+    lastFetchKeyRef.current = refreshKey
 
     const fetchDocuments = async () => {
       setIsLoading(true)
@@ -44,8 +56,13 @@ export function DocumentList({ submittalId, className = "", refreshKey = 0 }: Do
 
       if (result.success && result.data) {
         setDocuments(result.data)
+        lastSuccessfulDataRef.current = result.data
       } else {
         setError(result.error || "Failed to load documents")
+        // Keep showing last successful data on error
+        if (lastSuccessfulDataRef.current.length > 0) {
+          setDocuments(lastSuccessfulDataRef.current)
+        }
       }
 
       setIsLoading(false)
@@ -54,11 +71,28 @@ export function DocumentList({ submittalId, className = "", refreshKey = 0 }: Do
     fetchDocuments()
   }, [submittalId, refreshKey])
 
+  const handleRefresh = async () => {
+    if (!submittalId || isLoading) return
+
+    setIsLoading(true)
+    setError(null)
+
+    const result = await listSubmittalDocuments(submittalId)
+
+    if (result.success && result.data) {
+      setDocuments(result.data)
+      lastSuccessfulDataRef.current = result.data
+    } else {
+      setError(result.error || "Failed to load documents")
+    }
+
+    setIsLoading(false)
+  }
+
   const handleDownload = async (documentId: string, filename: string) => {
     const result = await getSignedDownloadUrl({ document_id: documentId })
 
     if (result.success && result.data) {
-      // Open download in new window
       window.open(result.data.url, "_blank")
     } else {
       alert(result.error || "Failed to generate download URL")
@@ -77,8 +111,11 @@ export function DocumentList({ submittalId, className = "", refreshKey = 0 }: Do
     const result = await deleteDocument(documentToDelete.id)
 
     if (result.success) {
-      // Remove from local state
+      // Optimistically remove from local state
       setDocuments((prev) => prev.filter((doc) => doc.id !== documentToDelete.id))
+      lastSuccessfulDataRef.current = lastSuccessfulDataRef.current.filter(
+        (doc) => doc.id !== documentToDelete.id
+      )
       setDeleteDialogOpen(false)
       setDocumentToDelete(null)
     } else {
@@ -96,23 +133,18 @@ export function DocumentList({ submittalId, className = "", refreshKey = 0 }: Do
     )
   }
 
-  if (isLoading) {
+  if (error && documents.length === 0) {
     return (
-      <div className={`text-sm text-gray-500 dark:text-gray-400 ${className}`}>
-        Loading documents...
+      <div className={`space-y-2 ${className}`}>
+        <div className="text-sm text-red-600 dark:text-red-400">{error}</div>
+        <Button variant="outline" size="sm" onClick={handleRefresh}>
+          Retry
+        </Button>
       </div>
     )
   }
 
-  if (error) {
-    return (
-      <div className={`text-sm text-red-600 dark:text-red-400 ${className}`}>
-        {error}
-      </div>
-    )
-  }
-
-  if (documents.length === 0) {
+  if (documents.length === 0 && !isLoading) {
     return (
       <div className={`text-sm text-gray-500 dark:text-gray-400 ${className}`}>
         No documents attached
@@ -123,41 +155,61 @@ export function DocumentList({ submittalId, className = "", refreshKey = 0 }: Do
   return (
     <>
       <div className={`space-y-2 ${className}`}>
-        {documents.map((doc) => (
-          <div
-            key={doc.id}
-            className="flex items-center justify-between p-2 rounded border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors"
+        <div className="flex items-center justify-between mb-2">
+          <p className="text-xs text-gray-500 dark:text-gray-400">
+            {documents.length} {documents.length === 1 ? "document" : "documents"}
+          </p>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={handleRefresh}
+            disabled={isLoading}
+            className="h-6 text-xs"
           >
-            <div className="flex items-center gap-2 flex-1 min-w-0">
-              <FileText className="w-4 h-4 text-gray-400 flex-shrink-0" />
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-medium text-gray-900 dark:text-gray-100 truncate">
-                  {doc.original_filename}
-                </p>
-                <p className="text-xs text-gray-500 dark:text-gray-400">
-                  {(doc.size_bytes / 1024).toFixed(0)} KB
-                </p>
+            <RefreshCw className={cn("w-3 h-3 mr-1", isLoading && "animate-spin")} />
+            Refresh
+          </Button>
+        </div>
+
+        {/* Stable height container with scroll */}
+        <div className="space-y-2 max-h-60 overflow-y-auto">
+          {documents.map((doc) => (
+            <div
+              key={doc.id}
+              className="flex items-center justify-between p-2 rounded border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors"
+            >
+              <div className="flex items-center gap-2 flex-1 min-w-0">
+                <FileText className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-medium text-gray-900 dark:text-gray-100 truncate">
+                    {doc.original_filename}
+                  </p>
+                  <p className="text-xs text-gray-500 dark:text-gray-400">
+                    {(doc.size_bytes / 1024).toFixed(0)} KB
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1 flex-shrink-0">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => handleDownload(doc.id, doc.original_filename)}
+                  className="h-7 px-2"
+                >
+                  <Download className="w-4 h-4" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => handleDeleteClick(doc.id, doc.original_filename)}
+                  className="h-7 px-2 text-red-600 hover:text-red-700 hover:bg-red-50 dark:text-red-400 dark:hover:text-red-300 dark:hover:bg-red-950/20"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </Button>
               </div>
             </div>
-            <div className="flex items-center gap-1 flex-shrink-0">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => handleDownload(doc.id, doc.original_filename)}
-              >
-                <Download className="w-4 h-4" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => handleDeleteClick(doc.id, doc.original_filename)}
-                className="text-red-600 hover:text-red-700 hover:bg-red-50 dark:text-red-400 dark:hover:text-red-300 dark:hover:bg-red-950/20"
-              >
-                <Trash2 className="w-4 h-4" />
-              </Button>
-            </div>
-          </div>
-        ))}
+          ))}
+        </div>
       </div>
 
       <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
@@ -182,4 +234,8 @@ export function DocumentList({ submittalId, className = "", refreshKey = 0 }: Do
       </AlertDialog>
     </>
   )
+}
+
+function cn(...classes: (string | boolean | undefined)[]) {
+  return classes.filter(Boolean).join(" ")
 }

@@ -223,7 +223,7 @@ export function SubmittalDialog({
                   context="submittal"
                   submittalId={initialSubmittal.id}
                   projectId={projectId}
-                  onComplete={() => setDocumentRefreshKey((prev) => prev + 1)}
+                  onBatchComplete={() => setDocumentRefreshKey((prev) => prev + 1)}
                 />
                 <DocumentList submittalId={initialSubmittal.id} refreshKey={documentRefreshKey} />
               </div>

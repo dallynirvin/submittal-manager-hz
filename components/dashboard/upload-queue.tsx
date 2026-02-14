@@ -1,7 +1,6 @@
 "use client"
 
-import React from "react"
-import { useState, useCallback, useRef, useEffect } from "react"
+import React, { useReducer, useRef, useCallback, useEffect } from "react"
 import { Upload, X, RefreshCw, Check, AlertCircle, Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { createBrowserClient } from "@/lib/supabase/client"
@@ -19,19 +18,42 @@ interface QueuedFile {
   id: string
   file: File
   fingerprint: string
-  documentId: string // Pre-generated, stable ID for idempotency
+  documentId: string
   status: UploadStatus
   error?: string
   bucket?: string
   path?: string
+  progress?: number
   attemptCount: number
 }
+
+interface UploadState {
+  files: QueuedFile[]
+  isPaused: boolean
+  pauseUntil: number
+  batchId: number
+}
+
+type UploadAction =
+  | { type: "ADD_FILES"; files: QueuedFile[]; batchId: number }
+  | { type: "REGISTER_START"; fileId: string }
+  | { type: "REGISTER_SUCCESS"; fileId: string; bucket: string; path: string }
+  | { type: "REGISTER_FAIL"; fileId: string; error: string }
+  | { type: "UPLOAD_START"; fileId: string }
+  | { type: "UPLOAD_PROGRESS"; fileId: string; progress: number }
+  | { type: "UPLOAD_SUCCESS"; fileId: string }
+  | { type: "UPLOAD_FAIL"; fileId: string; error: string }
+  | { type: "PAUSE"; durationMs: number }
+  | { type: "RESUME" }
+  | { type: "RETRY"; fileId: string }
+  | { type: "REMOVE"; fileId: string }
+  | { type: "CLEAR_COMPLETED" }
 
 interface UploadQueueProps {
   context: "submittal" | "bulk"
   submittalId?: string
   projectId?: string
-  onComplete?: () => void
+  onBatchComplete?: () => void
   className?: string
 }
 
@@ -50,14 +72,129 @@ const ALLOWED_MIME_TYPES = [
 ]
 
 const MAX_FILE_SIZE = 50 * 1024 * 1024 // 50MB
-
-const CONCURRENCY_CONFIG = {
-  submittal: 3, // Conservative default
-  bulk: 2,
-}
-
 const MAX_RETRY_ATTEMPTS = 2
-const RATE_LIMIT_PAUSE_MS = 30000 // 30 seconds
+const CONCURRENCY = { submittal: 2, bulk: 1 }
+
+// ============================================================================
+// REDUCER
+// ============================================================================
+
+function uploadReducer(state: UploadState, action: UploadAction): UploadState {
+  switch (action.type) {
+    case "ADD_FILES":
+      console.log(`[v0] ADD_FILES batch ${action.batchId}: ${action.files.length} files`)
+      return {
+        ...state,
+        files: [...state.files, ...action.files],
+        batchId: action.batchId,
+      }
+
+    case "REGISTER_START":
+      return {
+        ...state,
+        files: state.files.map((f) =>
+          f.id === action.fileId
+            ? { ...f, status: "registering" as const, attemptCount: f.attemptCount + 1 }
+            : f
+        ),
+      }
+
+    case "REGISTER_SUCCESS":
+      return {
+        ...state,
+        files: state.files.map((f) =>
+          f.id === action.fileId
+            ? { ...f, status: "uploading" as const, bucket: action.bucket, path: action.path }
+            : f
+        ),
+      }
+
+    case "REGISTER_FAIL":
+      return {
+        ...state,
+        files: state.files.map((f) =>
+          f.id === action.fileId ? { ...f, status: "failed" as const, error: action.error } : f
+        ),
+      }
+
+    case "UPLOAD_START":
+      return {
+        ...state,
+        files: state.files.map((f) =>
+          f.id === action.fileId ? { ...f, status: "uploading" as const, progress: 0 } : f
+        ),
+      }
+
+    case "UPLOAD_PROGRESS":
+      return {
+        ...state,
+        files: state.files.map((f) =>
+          f.id === action.fileId ? { ...f, progress: action.progress } : f
+        ),
+      }
+
+    case "UPLOAD_SUCCESS":
+      return {
+        ...state,
+        files: state.files.map((f) =>
+          f.id === action.fileId ? { ...f, status: "success" as const, progress: 100 } : f
+        ),
+      }
+
+    case "UPLOAD_FAIL":
+      return {
+        ...state,
+        files: state.files.map((f) =>
+          f.id === action.fileId ? { ...f, status: "failed" as const, error: action.error } : f
+        ),
+      }
+
+    case "PAUSE":
+      return {
+        ...state,
+        isPaused: true,
+        pauseUntil: Date.now() + action.durationMs,
+        files: state.files.map((f) =>
+          f.status === "queued" || f.status === "registering" || f.status === "uploading"
+            ? { ...f, status: "paused" as const }
+            : f
+        ),
+      }
+
+    case "RESUME":
+      return {
+        ...state,
+        isPaused: false,
+        pauseUntil: 0,
+        files: state.files.map((f) => (f.status === "paused" ? { ...f, status: "queued" as const } : f)),
+      }
+
+    case "RETRY":
+      return {
+        ...state,
+        files: state.files.map((f) =>
+          f.id === action.fileId && f.attemptCount < MAX_RETRY_ATTEMPTS
+            ? { ...f, status: "queued" as const, error: undefined }
+            : f
+        ),
+      }
+
+    case "REMOVE":
+      return {
+        ...state,
+        files: state.files.filter((f) => f.id !== action.fileId),
+      }
+
+    case "CLEAR_COMPLETED":
+      return {
+        ...state,
+        files: state.files.filter((f) => f.status !== "success"),
+      }
+
+    default:
+      return state
+  }
+}
 
 // ============================================================================
 // HELPER FUNCTIONS
@@ -75,43 +212,56 @@ export function UploadQueue({
   context,
   submittalId,
   projectId,
-  onComplete,
+  onBatchComplete,
   className,
 }: UploadQueueProps) {
   const { toast } = useToast()
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const [queuedFiles, setQueuedFiles] = useState<QueuedFile[]>([])
-  const [isDragging, setIsDragging] = useState(false)
-  const [pauseUntilTs, setPauseUntilTs] = useState<number>(0)
-  const [countdown, setCountdown] = useState(0)
+  const [state, dispatch] = useReducer(uploadReducer, {
+    files: [],
+    isPaused: false,
+    pauseUntil: 0,
+    batchId: 0,
+  })
+
+  const [isDragging, setIsDragging] = React.useState(false)
   
-  // Single-flight locks
-  const processingLockRef = useRef(false)
+  // Single-flight scheduler lock
+  const schedulerRunningRef = useRef(false)
   const inFlightIdsRef = useRef<Set<string>>(new Set())
   const seenFingerprintsRef = useRef<Set<string>>(new Set())
-  const didInitRef = useRef(false)
+  const batchCounterRef = useRef(0)
+  
+  // Dev instrumentation
+  const registerCallCountRef = useRef(0)
+  const listRefreshCountRef = useRef(0)
+  const lastInstrumentLogRef = useRef(0)
 
-  const maxConcurrency = CONCURRENCY_CONFIG[context]
+  const maxConcurrency = CONCURRENCY[context]
 
-  // Pause/countdown timer
+  // Log instrumentation every 5s in dev
   useEffect(() => {
-    if (pauseUntilTs > 0) {
-      const interval = setInterval(() => {
-        const now = Date.now()
-        const remaining = Math.max(0, Math.ceil((pauseUntilTs - now) / 1000))
-        setCountdown(remaining)
-        
-        if (remaining === 0) {
-          setPauseUntilTs(0)
-          setCountdown(0)
-        }
-      }, 100)
-      
-      return () => clearInterval(interval)
-    }
-  }, [pauseUntilTs])
+    if (process.env.NODE_ENV !== "development") return
 
-  // Validate file on add
+    const interval = setInterval(() => {
+      const now = Date.now()
+      if (now - lastInstrumentLogRef.current > 5000) {
+        console.log("[v0] Upload stats:", {
+          registerCalls: registerCallCountRef.current,
+          listRefreshes: listRefreshCountRef.current,
+          activeUploads: inFlightIdsRef.current.size,
+          queuedCount: state.files.filter((f) => f.status === "queued").length,
+        })
+        registerCallCountRef.current = 0
+        listRefreshCountRef.current = 0
+        lastInstrumentLogRef.current = now
+      }
+    }, 5000)
+
+    return () => clearInterval(interval)
+  }, [state.files])
+
+  // Validate file
   const validateFile = (file: File): { valid: boolean; error?: string } => {
     if (!ALLOWED_MIME_TYPES.includes(file.type)) {
       return {
@@ -125,29 +275,24 @@ export function UploadQueue({
     return { valid: true }
   }
 
-  // Upload single file with idempotent registration
+  // Upload single file
   const uploadFile = useCallback(
     async (queuedFile: QueuedFile) => {
-      // Check in-flight lock for this specific file
-      if (inFlightIdsRef.current.has(queuedFile.id)) {
+      // Circuit breaker: max 2 attempts
+      if (queuedFile.attemptCount >= MAX_RETRY_ATTEMPTS) {
+        dispatch({ type: "UPLOAD_FAIL", fileId: queuedFile.id, error: "Max retries reached" })
         return
       }
 
-      inFlightIdsRef.current.add(queuedFile.id)
       const supabase = createBrowserClient()
 
       try {
-        // Step 1: Register document (idempotent with pre-generated documentId)
-        setQueuedFiles((prev) =>
-          prev.map((f) => 
-            f.id === queuedFile.id 
-              ? { ...f, status: "registering", attemptCount: f.attemptCount + 1 } 
-              : f
-          )
-        )
+        // Step 1: Register
+        dispatch({ type: "REGISTER_START", fileId: queuedFile.id })
+        registerCallCountRef.current++
 
         const registerResult = await registerDocument({
-          documentId: queuedFile.documentId, // Pass pre-generated ID for idempotency
+          documentId: queuedFile.documentId,
           original_filename: queuedFile.file.name,
           mime_type: queuedFile.file.type as any,
           size_bytes: queuedFile.file.size,
@@ -156,196 +301,147 @@ export function UploadQueue({
         })
 
         if (!registerResult.success || !registerResult.data) {
-          // Check for rate limit
           if (registerResult.error === "RATE_LIMITED") {
-            const retryAfter = (registerResult as any).retryAfterMs || RATE_LIMIT_PAUSE_MS
-            setPauseUntilTs(Date.now() + retryAfter)
-            
-            // Move file back to queued
-            setQueuedFiles((prev) =>
-              prev.map((f) => 
-                f.id === queuedFile.id 
-                  ? { ...f, status: "paused" } 
-                  : f
-              )
-            )
-            
-            inFlightIdsRef.current.delete(queuedFile.id)
+            dispatch({ type: "PAUSE", durationMs: 30000 })
             return
           }
-          
           throw new Error(registerResult.error || "Failed to register document")
         }
 
         const { bucket, path } = registerResult.data
+        dispatch({ type: "REGISTER_SUCCESS", fileId: queuedFile.id, bucket, path })
 
-        // Step 2: Upload to storage
-        setQueuedFiles((prev) =>
-          prev.map((f) =>
-            f.id === queuedFile.id
-              ? { ...f, status: "uploading", bucket, path }
-              : f
-          )
-        )
+        // Step 2: Upload
+        dispatch({ type: "UPLOAD_START", fileId: queuedFile.id })
 
         const { error: uploadError } = await supabase.storage
           .from(bucket)
           .upload(path, queuedFile.file, {
             contentType: queuedFile.file.type,
-            upsert: false, // Fail on conflict to detect duplicates
+            upsert: false,
           })
 
         if (uploadError) {
-          // Check for 409 conflict - file already exists, treat as success
+          // 409 = file already exists, treat as success
           const errorStr = uploadError.message || JSON.stringify(uploadError)
-          const is409 = 
+          const is409 =
             errorStr.includes("409") ||
             errorStr.includes("Duplicate") ||
             errorStr.includes("already exists") ||
-            (uploadError as any).statusCode === "409" ||
-            (uploadError as any).error === "Duplicate"
-          
+            (uploadError as any).statusCode === "409"
+
           if (is409) {
-            console.log(`[v0] Storage file already exists, treating as success: ${path}`)
-            setQueuedFiles((prev) =>
-              prev.map((f) => (f.id === queuedFile.id ? { ...f, status: "success" } : f))
-            )
-            
-            if (onComplete) {
-              setTimeout(() => onComplete(), 100)
-            }
-            
-            inFlightIdsRef.current.delete(queuedFile.id)
+            dispatch({ type: "UPLOAD_SUCCESS", fileId: queuedFile.id })
             return
           }
-          
+
           throw new Error(uploadError.message)
         }
 
-        // Step 3: Success
-        setQueuedFiles((prev) =>
-          prev.map((f) => (f.id === queuedFile.id ? { ...f, status: "success" } : f))
-        )
-
-        if (onComplete) {
-          setTimeout(() => onComplete(), 100)
-        }
+        dispatch({ type: "UPLOAD_SUCCESS", fileId: queuedFile.id })
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : String(error)
 
-        // Check if this is a 409 conflict that wasn't caught earlier
-        const is409 = 
+        // Check 409 in catch
+        if (
           errorMessage.includes("409") ||
           errorMessage.includes("Duplicate") ||
-          errorMessage.includes("already exists") ||
-          errorMessage.includes("statusCode")
-        
-        if (is409) {
-          console.log(`[v0] Storage 409 caught in catch block, treating as success: ${errorMessage}`)
-          setQueuedFiles((prev) =>
-            prev.map((f) => (f.id === queuedFile.id ? { ...f, status: "success" } : f))
-          )
-          
-          if (onComplete) {
-            setTimeout(() => onComplete(), 100)
-          }
-          
-          inFlightIdsRef.current.delete(queuedFile.id)
+          errorMessage.includes("already exists")
+        ) {
+          dispatch({ type: "UPLOAD_SUCCESS", fileId: queuedFile.id })
           return
         }
 
-        // For real errors, clean up metadata
-        console.error(`[v0] Upload failed for ${queuedFile.file.name}:`, errorMessage)
+        // Real error: clean up metadata
         try {
           await deleteDocument(queuedFile.documentId)
         } catch (cleanupError) {
-          // Ignore cleanup errors
+          // Ignore
         }
 
-        setQueuedFiles((prev) =>
-          prev.map((f) =>
-            f.id === queuedFile.id ? { ...f, status: "failed", error: errorMessage } : f
-          )
-        )
-      } finally {
-        inFlightIdsRef.current.delete(queuedFile.id)
+        dispatch({ type: "UPLOAD_FAIL", fileId: queuedFile.id, error: errorMessage })
       }
     },
-    [submittalId, projectId, onComplete]
+    [submittalId, projectId]
   )
 
-  // Process queue with single-flight lock
-  const processQueue = useCallback(() => {
-    // Global lock - prevent concurrent processing
-    if (processingLockRef.current) return
-    
-    // Check pause state
-    if (pauseUntilTs > Date.now()) return
+  // Scheduler: single-flight worker loop
+  const startScheduler = useCallback(() => {
+    if (schedulerRunningRef.current) return
+    schedulerRunningRef.current = true
 
-    processingLockRef.current = true
+    const processNext = async () => {
+      // Stop if paused
+      if (state.isPaused && Date.now() < state.pauseUntil) {
+        schedulerRunningRef.current = false
+        return
+      }
 
-    try {
-      // Unpause any paused files
-      if (pauseUntilTs > 0 && pauseUntilTs <= Date.now()) {
-        setQueuedFiles((prev) =>
-          prev.map((f) => (f.status === "paused" ? { ...f, status: "queued" } : f))
-        )
-        setPauseUntilTs(0)
+      // Unpause if time expired
+      if (state.isPaused && Date.now() >= state.pauseUntil) {
+        dispatch({ type: "RESUME" })
       }
 
       // Get next queued file
-      const nextFile = queuedFiles.find(
+      const nextFile = state.files.find(
         (f) => f.status === "queued" && !inFlightIdsRef.current.has(f.id)
       )
 
       if (!nextFile) {
-        processingLockRef.current = false
+        // No more work
+        schedulerRunningRef.current = false
+        
+        // Check if batch is complete
+        const allDone = state.files.every((f) => f.status === "success" || f.status === "failed")
+        if (allDone && state.files.length > 0 && onBatchComplete) {
+          console.log("[v0] Batch complete, calling onBatchComplete")
+          setTimeout(() => onBatchComplete(), 100)
+        }
         return
       }
 
-      // Check concurrency limit
-      const activeCount = inFlightIdsRef.current.size
-      if (activeCount >= maxConcurrency) {
-        processingLockRef.current = false
+      // Check concurrency
+      if (inFlightIdsRef.current.size >= maxConcurrency) {
+        schedulerRunningRef.current = false
         return
       }
 
       // Start upload
-      uploadFile(nextFile).finally(() => {
-        processingLockRef.current = false
-        // Trigger next iteration
-        processQueue()
-      })
-    } catch (error) {
-      processingLockRef.current = false
-    }
-  }, [queuedFiles, pauseUntilTs, maxConcurrency, uploadFile])
+      inFlightIdsRef.current.add(nextFile.id)
+      await uploadFile(nextFile)
+      inFlightIdsRef.current.delete(nextFile.id)
 
-  // Queue watcher
+      // Continue loop
+      processNext()
+    }
+
+    processNext()
+  }, [state.files, state.isPaused, state.pauseUntil, maxConcurrency, uploadFile, onBatchComplete])
+
+  // Trigger scheduler when files are added or resumed
   useEffect(() => {
-    if (!didInitRef.current) {
-      didInitRef.current = true
-      return
+    const hasQueuedFiles = state.files.some((f) => f.status === "queued")
+    if (hasQueuedFiles && !state.isPaused && !schedulerRunningRef.current) {
+      startScheduler()
     }
+  }, [state.files, state.isPaused, startScheduler])
 
-    const hasQueuedFiles = queuedFiles.some((f) => f.status === "queued")
-    const isPaused = pauseUntilTs > Date.now()
-    
-    if (hasQueuedFiles && !isPaused && !processingLockRef.current) {
-      processQueue()
-    }
-  }, [queuedFiles, pauseUntilTs, processQueue])
-
-  // Add files with deduplication and pre-generated documentId
+  // Add files with deduplication
   const addFiles = useCallback((files: FileList | File[]) => {
     const fileArray = Array.from(files)
     const newQueuedFiles: QueuedFile[] = []
+    
+    batchCounterRef.current++
+    const batchId = batchCounterRef.current
+    
+    console.log(`[v0] addFiles called, batch ${batchId}, count: ${fileArray.length}`)
 
     for (const file of fileArray) {
       const fingerprint = createFileFingerprint(file)
 
-      // Dedupe check
+      // Dedupe
       if (seenFingerprintsRef.current.has(fingerprint)) {
+        console.log(`[v0] Duplicate file skipped: ${file.name}`)
         continue
       }
 
@@ -361,63 +457,51 @@ export function UploadQueue({
 
       seenFingerprintsRef.current.add(fingerprint)
 
-      // Pre-generate stable documentId for idempotency
-      const documentId = crypto.randomUUID()
-
       newQueuedFiles.push({
-        id: `${Date.now()}-${Math.random().toString(36).substring(7)}`,
+        id: crypto.randomUUID(),
         file,
         fingerprint,
-        documentId,
+        documentId: crypto.randomUUID(),
         status: "queued",
         attemptCount: 0,
       })
     }
 
     if (newQueuedFiles.length > 0) {
-      setQueuedFiles((prev) => [...prev, ...newQueuedFiles])
+      dispatch({ type: "ADD_FILES", files: newQueuedFiles, batchId })
     }
   }, [toast])
 
-  // Retry failed file
+  // Retry file
   const retryFile = useCallback((fileId: string) => {
-    setQueuedFiles((prev) =>
-      prev.map((f) => {
-        if (f.id === fileId) {
-          if (f.attemptCount >= MAX_RETRY_ATTEMPTS) {
-            toast({
-              title: "Max retries reached",
-              description: `${f.file.name} has failed ${MAX_RETRY_ATTEMPTS} times. Remove and re-add to try again.`,
-              variant: "destructive",
-            })
-            return f
-          }
-          return { ...f, status: "queued" as const, error: undefined }
-        }
-        return f
+    const file = state.files.find((f) => f.id === fileId)
+    if (file && file.attemptCount >= MAX_RETRY_ATTEMPTS) {
+      toast({
+        title: "Max retries reached",
+        description: `Remove and re-add the file to try again.`,
+        variant: "destructive",
       })
-    )
-  }, [toast])
+      return
+    }
+    dispatch({ type: "RETRY", fileId })
+  }, [state.files, toast])
 
-  // Remove file from queue
+  // Remove file
   const removeFile = useCallback((fileId: string) => {
-    setQueuedFiles((prev) => {
-      const file = prev.find((f) => f.id === fileId)
-      if (file) {
-        seenFingerprintsRef.current.delete(file.fingerprint)
-      }
-      return prev.filter((f) => f.id !== fileId)
-    })
-  }, [])
+    const file = state.files.find((f) => f.id === fileId)
+    if (file) {
+      seenFingerprintsRef.current.delete(file.fingerprint)
+    }
+    dispatch({ type: "REMOVE", fileId })
+  }, [state.files])
 
-  // Clear completed files
+  // Clear completed
   const clearCompleted = useCallback(() => {
-    setQueuedFiles((prev) => {
-      const completed = prev.filter((f) => f.status === "success")
-      completed.forEach((f) => seenFingerprintsRef.current.delete(f.fingerprint))
-      return prev.filter((f) => f.status !== "success")
-    })
-  }, [])
+    state.files
+      .filter((f) => f.status === "success")
+      .forEach((f) => seenFingerprintsRef.current.delete(f.fingerprint))
+    dispatch({ type: "CLEAR_COMPLETED" })
+  }, [state.files])
 
   // Drag and drop handlers
   const handleDragEnter = (e: React.DragEvent) => {
@@ -458,18 +542,20 @@ export function UploadQueue({
 
   // Stats
   const stats = {
-    total: queuedFiles.length,
-    queued: queuedFiles.filter((f) => f.status === "queued" || f.status === "paused").length,
-    active: queuedFiles.filter((f) => f.status === "registering" || f.status === "uploading").length,
-    success: queuedFiles.filter((f) => f.status === "success").length,
-    failed: queuedFiles.filter((f) => f.status === "failed").length,
+    total: state.files.length,
+    queued: state.files.filter((f) => f.status === "queued" || f.status === "paused").length,
+    active: state.files.filter((f) => f.status === "registering" || f.status === "uploading").length,
+    success: state.files.filter((f) => f.status === "success").length,
+    failed: state.files.filter((f) => f.status === "failed").length,
   }
 
-  const isPaused = pauseUntilTs > Date.now()
+  const pauseCountdown = state.isPaused && state.pauseUntil > Date.now()
+    ? Math.ceil((state.pauseUntil - Date.now()) / 1000)
+    : 0
 
   return (
     <div className={cn("space-y-3", className)}>
-      {isPaused && (
+      {state.isPaused && (
         <div className="bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800 rounded-lg p-3">
           <div className="flex items-center justify-between">
             <div>
@@ -477,17 +563,14 @@ export function UploadQueue({
                 Rate limited - Queue paused
               </p>
               <p className="text-xs text-amber-700 dark:text-amber-300 mt-1">
-                {countdown > 0 ? `Resuming in ${countdown}s...` : "Resuming..."}
+                {pauseCountdown > 0 ? `Resuming in ${pauseCountdown}s...` : "Resuming..."}
               </p>
             </div>
             <Button
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => {
-                setPauseUntilTs(0)
-                setCountdown(0)
-              }}
+              onClick={() => dispatch({ type: "RESUME" })}
               className="h-8"
             >
               Resume now
@@ -531,7 +614,7 @@ export function UploadQueue({
             variant="outline"
             size="sm"
             onClick={() => fileInputRef.current?.click()}
-            disabled={isPaused}
+            disabled={state.isPaused}
           >
             Select Files
           </Button>
@@ -565,9 +648,9 @@ export function UploadQueue({
         </div>
       )}
 
-      {queuedFiles.length > 0 && (
+      {state.files.length > 0 && (
         <div className="space-y-2 max-h-60 overflow-y-auto">
-          {queuedFiles.map((queuedFile) => (
+          {state.files.map((queuedFile) => (
             <div
               key={queuedFile.id}
               className="flex items-center gap-2 p-2 rounded border border-gray-200 dark:border-gray-700 text-sm"
