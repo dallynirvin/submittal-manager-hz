@@ -20,7 +20,8 @@ import { Label } from "@/components/ui/label"
 import { DatePicker } from "@/components/ui/date-picker"
 import { createBrowserClient } from "@/lib/supabase/client"
 import { calculateDueDate, formatDate } from "@/lib/utils/date-helpers"
-import { DocumentsSplitView } from "@/components/documents/documents-split-view"
+import { DocumentList } from "./document-list"
+import { UploadQueue } from "./upload-queue"
 
 type SubmittalDialogProps = {
   mode: "create" | "edit"
@@ -217,7 +218,12 @@ export function SubmittalDialog({
             {mode === "edit" && initialSubmittal && (
               <div className="space-y-3 pt-4 border-t border-gray-200 dark:border-gray-700">
                 <Label>Documents</Label>
-                <DocumentsSplitView submittalId={initialSubmittal.id} projectId={projectId} />
+                <UploadQueue
+                  context="submittal"
+                  submittalId={initialSubmittal.id}
+                  projectId={projectId}
+                />
+                <DocumentList submittalId={initialSubmittal.id} />
               </div>
             )}
           </div>
