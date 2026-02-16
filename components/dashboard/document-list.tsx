@@ -16,12 +16,11 @@ import {
 import { getSignedDownloadUrl } from "@/lib/actions/documents"
 import { useSubmittalDocuments } from "@/lib/hooks/use-submittal-documents"
 import type { SubmittalDocument } from "@/lib/hooks/use-submittal-documents"
+import { DocumentDock } from "@/components/documents/document-dock"
 
 interface DocumentListProps {
   submittalId: string | null
   className?: string
-  onDocumentSelect?: (doc: SubmittalDocument | null) => void
-  selectedDocumentId?: string
 }
 
 export interface DocumentListRef {
@@ -29,7 +28,7 @@ export interface DocumentListRef {
 }
 
 export const DocumentList = forwardRef<DocumentListRef, DocumentListProps>(function DocumentList(
-  { submittalId, className = "", onDocumentSelect, selectedDocumentId },
+  { submittalId, className = "" },
   ref
 ) {
   const {
@@ -46,14 +45,23 @@ export const DocumentList = forwardRef<DocumentListRef, DocumentListProps>(funct
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [documentToDelete, setDocumentToDelete] = useState<{ id: string; filename: string } | null>(null)
 
+  const [selectedDocument, setSelectedDocument] = useState<SubmittalDocument | null>(null)
+  const [dockOpen, setDockOpen] = useState(false)
+
   // Expose refresh function to parent via ref
   useImperativeHandle(ref, () => ({
     refresh,
   }))
 
   const handleDocumentClick = (doc: SubmittalDocument) => {
-    if (onDocumentSelect) {
-      onDocumentSelect(doc)
+    setSelectedDocument(doc)
+    setDockOpen(true)
+  }
+
+  const handleDockOpenChange = (open: boolean) => {
+    setDockOpen(open)
+    if (!open) {
+      setSelectedDocument(null)
     }
   }
 
@@ -98,9 +106,15 @@ export const DocumentList = forwardRef<DocumentListRef, DocumentListProps>(funct
       setDeleteDialogOpen(false)
       setDocumentToDelete(null)
 
-      // Close preview if the deleted document was selected
-      if (selectedDocumentId === documentToDelete.id && onDocumentSelect) {
-        onDocumentSelect(null)
+      // Close dock if the deleted document was selected
+      if (selectedDocument?.id === documentToDelete.id) {
+        setDockOpen(false)
+        setSelectedDocument(null)
+      }
+
+      // Notify parent to refresh if needed
+      if (onRefreshRequest) {
+        onRefreshRequest()
       }
     } else {
       alert(result.error || "Failed to delete document")
@@ -160,17 +174,10 @@ export const DocumentList = forwardRef<DocumentListRef, DocumentListProps>(funct
             const isDownloading = status?.downloading || false
             const isDeleting = status?.deleting || false
 
-            const isSelected = selectedDocumentId === doc.id
-
             return (
               <div
                 key={doc.id}
-                className={cn(
-                  "flex items-center justify-between p-2 rounded border transition-colors",
-                  isSelected
-                    ? "border-primary bg-primary/5 dark:bg-primary/10"
-                    : "border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-800/50"
-                )}
+                className="flex items-center justify-between p-2 rounded border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors"
               >
                 <button
                   type="button"
@@ -240,6 +247,17 @@ export const DocumentList = forwardRef<DocumentListRef, DocumentListProps>(funct
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* Document preview dock */}
+      <DocumentDock
+        document={selectedDocument}
+        open={dockOpen}
+        onOpenChange={handleDockOpenChange}
+        onDownload={handleDownload}
+        onDelete={handleDeleteClick}
+        isDownloading={statusMap[selectedDocument?.id || ""]?.downloading}
+        isDeleting={statusMap[selectedDocument?.id || ""]?.deleting}
+      />
     </>
   )
 })

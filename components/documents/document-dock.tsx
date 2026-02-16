@@ -15,6 +15,11 @@ import { getSignedDownloadUrl, getSignedPreviewUrl, getSignedOpenUrl } from "@/l
 import { getPreviewText } from "@/lib/actions/documents-preview"
 import type { SubmittalDocument } from "@/lib/hooks/use-submittal-documents"
 
+const STORAGE_KEY = "document-dock-width"
+const DEFAULT_WIDTH = 600
+const MIN_WIDTH = 320
+const MAX_WIDTH_VW = 80
+
 interface DocumentDockProps {
   document: SubmittalDocument | null
   open: boolean
@@ -24,11 +29,6 @@ interface DocumentDockProps {
   isDownloading?: boolean
   isDeleting?: boolean
 }
-
-const STORAGE_KEY = "documentDockWidth"
-const DEFAULT_WIDTH = 640 // px
-const MIN_WIDTH = 360 // px
-const MAX_WIDTH = 900 // px
 
 export function DocumentDock({
   document,
@@ -55,10 +55,22 @@ export function DocumentDock({
     isTruncated: false,
   })
 
-  const [dockWidth, setDockWidth] = useState(DEFAULT_WIDTH)
-  const [isResizing, setIsResizing] = useState(false)
-  const contentRef = useRef<HTMLDivElement>(null)
   const urlCacheRef = useRef<{ url: string; expiresAt: number } | null>(null)
+  const containerRef = useRef<HTMLDivElement>(null)
+  const isResizingRef = useRef(false)
+
+  // Width state with localStorage persistence
+  const [dockWidth, setDockWidth] = useState<number>(() => {
+    if (typeof window === "undefined") return DEFAULT_WIDTH
+    const stored = localStorage.getItem(STORAGE_KEY)
+    if (stored) {
+      const parsed = Number.parseInt(stored, 10)
+      if (!isNaN(parsed) && parsed >= MIN_WIDTH) {
+        return Math.min(parsed, (window.innerWidth * MAX_WIDTH_VW) / 100)
+      }
+    }
+    return DEFAULT_WIDTH
+  })
 
   // Define handleOpen callback before any early returns
   const handleOpen = useCallback(() => {
@@ -68,42 +80,31 @@ export function DocumentDock({
     }
   }, [previewState.openUrl])
 
-  // Load dock width from localStorage on mount
+  // Handle resize
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const savedWidth = localStorage.getItem(STORAGE_KEY)
-      if (savedWidth) {
-        const width = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, parseInt(savedWidth, 10)))
-        setDockWidth(width)
-      }
-    }
-  }, [])
-
-  // Save dock width to localStorage when it changes
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      localStorage.setItem(STORAGE_KEY, dockWidth.toString())
-    }
-  }, [dockWidth])
-
-  // Handle resize drag
-  const handleResizeStart = useCallback(() => {
-    setIsResizing(true)
-  }, [])
-
-  useEffect(() => {
-    if (!isResizing) return
+    if (typeof window === "undefined") return
 
     const handleMouseMove = (e: MouseEvent) => {
-      if (!contentRef.current) return
-      
-      const rect = contentRef.current.getBoundingClientRect()
-      const newWidth = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, rect.right - e.clientX))
-      setDockWidth(newWidth)
+      if (!isResizingRef.current || !containerRef.current) return
+
+      const rect = containerRef.current.getBoundingClientRect()
+      const newWidth = window.innerWidth - e.clientX
+      const maxWidth = (window.innerWidth * MAX_WIDTH_VW) / 100
+
+      if (newWidth >= MIN_WIDTH && newWidth <= maxWidth) {
+        setDockWidth(newWidth)
+      }
     }
 
     const handleMouseUp = () => {
-      setIsResizing(false)
+      if (isResizingRef.current) {
+        isResizingRef.current = false
+        document.body.style.cursor = ""
+        document.body.style.userSelect = ""
+
+        // Persist to localStorage
+        localStorage.setItem(STORAGE_KEY, dockWidth.toString())
+      }
     }
 
     document.addEventListener("mousemove", handleMouseMove)
@@ -113,7 +114,14 @@ export function DocumentDock({
       document.removeEventListener("mousemove", handleMouseMove)
       document.removeEventListener("mouseup", handleMouseUp)
     }
-  }, [isResizing])
+  }, [dockWidth])
+
+  const handleResizeStart = useCallback((e: React.MouseEvent) => {
+    e.preventDefault()
+    isResizingRef.current = true
+    document.body.style.cursor = "col-resize"
+    document.body.style.userSelect = "none"
+  }, [])
 
   // Load preview when document changes
   useEffect(() => {
@@ -268,21 +276,25 @@ export function DocumentDock({
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
-        ref={contentRef}
+        ref={containerRef}
         side="right"
-        className="!p-0 flex flex-col !w-full"
-        style={{ maxWidth: `${dockWidth}px` }}
+        className="flex flex-col p-0"
+        style={{
+          width: `${dockWidth}px`,
+          maxWidth: `${MAX_WIDTH_VW}vw`,
+        }}
       >
-        {/* Resize handle on left edge */}
+        {/* Resize handle */}
         <div
           onMouseDown={handleResizeStart}
-          className={`absolute left-0 top-0 bottom-0 w-1 bg-transparent hover:bg-primary/50 cursor-col-resize transition-colors ${
-            isResizing ? "bg-primary" : ""
-          }`}
-          title="Drag to resize"
-        />
-
-        <SheetHeader className="px-6 py-4 border-b border-border flex-shrink-0">
+          className="absolute left-0 top-0 bottom-0 w-1 hover:w-1.5 cursor-col-resize bg-transparent hover:bg-border/50 transition-all z-10 group"
+          aria-label="Resize panel"
+        >
+          <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 transition-opacity">
+            <GripVertical className="w-4 h-4 text-muted-foreground" />
+          </div>
+        </div>
+        <SheetHeader className="px-6 py-4 border-b border-border">
           <div className="flex items-start justify-between gap-4">
             <div className="flex-1 min-w-0">
               <SheetTitle className="text-lg font-semibold truncate">{document.original_filename}</SheetTitle>
@@ -360,7 +372,7 @@ export function DocumentDock({
           </div>
         </SheetHeader>
 
-        <div className="flex-1 overflow-hidden min-h-0">
+        <div className="flex-1 overflow-hidden">
           {previewState.loading ? (
             <div className="h-full flex items-center justify-center">
               <div className="text-center space-y-2">
