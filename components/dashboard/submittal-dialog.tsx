@@ -20,8 +20,7 @@ import { Label } from "@/components/ui/label"
 import { DatePicker } from "@/components/ui/date-picker"
 import { createBrowserClient } from "@/lib/supabase/client"
 import { calculateDueDate, formatDate } from "@/lib/utils/date-helpers"
-import { DocumentList, type DocumentListRef } from "./document-list"
-import { UploadQueue } from "./upload-queue"
+import { DocumentsSplitView } from "@/components/documents/documents-split-view"
 
 type SubmittalDialogProps = {
   mode: "create" | "edit"
@@ -53,9 +52,6 @@ export function SubmittalDialog({
     anchor_date: "",
     lead_time: "",
   })
-
-  // Ref to document list for triggering refresh after batch upload
-  const documentListRef = useRef<DocumentListRef>(null)
 
   useEffect(() => {
     if (open) {
@@ -221,16 +217,7 @@ export function SubmittalDialog({
             {mode === "edit" && initialSubmittal && (
               <div className="space-y-3 pt-4 border-t border-gray-200 dark:border-gray-700">
                 <Label>Documents</Label>
-                <UploadQueue
-                  context="submittal"
-                  submittalId={initialSubmittal.id}
-                  projectId={projectId}
-                  onBatchComplete={() => {
-                    // Trigger document list refresh after batch upload completes
-                    documentListRef.current?.refresh()
-                  }}
-                />
-                <DocumentList ref={documentListRef} submittalId={initialSubmittal.id} />
+                <DocumentsSplitView submittalId={initialSubmittal.id} projectId={projectId} />
               </div>
             )}
           </div>
