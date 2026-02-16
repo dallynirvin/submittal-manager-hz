@@ -52,6 +52,14 @@ export function DocumentDock({
 
   const urlCacheRef = useRef<{ url: string; expiresAt: number } | null>(null)
 
+  // Define handleOpen callback before any early returns
+  const handleOpen = useCallback(() => {
+    if (previewState.openUrl) {
+      // Open in same tab without forcing download
+      window.location.assign(previewState.openUrl)
+    }
+  }, [previewState.openUrl])
+
   // Load preview when document changes
   useEffect(() => {
     if (!document || !open) {
@@ -175,13 +183,6 @@ export function DocumentDock({
   }, [document, open])
 
   if (!document) return null
-
-  const handleOpen = useCallback(() => {
-    if (previewState.openUrl) {
-      // Open in same tab without forcing download
-      window.location.assign(previewState.openUrl)
-    }
-  }, [previewState.openUrl])
 
   const formatBytes = (bytes: number) => {
     if (bytes < 1024) return `${bytes} B`
