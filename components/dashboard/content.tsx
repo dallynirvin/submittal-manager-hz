@@ -373,6 +373,9 @@ export default function Content() {
     setIsSubmitting(true)
     setError(null)
 
+    console.log("[v0] handleSubmit called with formData:", formData)
+    console.log("[v0] Projects available:", projects)
+
     try {
       // Validate required fields
       if (!formData.title || formData.title.trim() === "") {
@@ -380,6 +383,7 @@ export default function Content() {
       }
 
       if (!formData.project || formData.project.trim() === "") {
+        console.log("[v0] Project field is empty. formData.project =", formData.project)
         if (projects.length === 0) {
           throw new Error("No projects available. Please create a project first.")
         }
@@ -850,7 +854,14 @@ export default function Content() {
                 <Label htmlFor="project">Project</Label>
                 <Select
                   value={formData.project || ""}
-                  onValueChange={(value) => setFormData({ ...formData, project: value })}
+                  onValueChange={(value) => {
+                    console.log("[v0] Project selected:", value)
+                    setFormData((prev) => {
+                      const updated = { ...prev, project: value }
+                      console.log("[v0] Updated formData:", updated)
+                      return updated
+                    })
+                  }}
                 >
                   <SelectTrigger id="project">
                     <SelectValue placeholder="Select project" />
