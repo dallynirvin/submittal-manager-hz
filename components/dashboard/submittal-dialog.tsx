@@ -20,7 +20,7 @@ import { Label } from "@/components/ui/label"
 import { DatePicker } from "@/components/ui/date-picker"
 import { createBrowserClient } from "@/lib/supabase/client"
 import { calculateDueDate, formatDate } from "@/lib/utils/date-helpers"
-import { DocumentList } from "./document-list"
+import { DocumentList, type DocumentListRef } from "./document-list"
 import { UploadQueue } from "./upload-queue"
 
 type SubmittalDialogProps = {
@@ -48,12 +48,14 @@ export function SubmittalDialog({
   onSuccess,
 }: SubmittalDialogProps) {
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [documentRefreshKey, setDocumentRefreshKey] = useState(0)
   const [formData, setFormData] = useState({
     title: "",
     anchor_date: "",
     lead_time: "",
   })
+
+  // Ref to document list for triggering refresh after batch upload
+  const documentListRef = useRef<DocumentListRef>(null)
 
   useEffect(() => {
     if (open) {
@@ -223,9 +225,12 @@ export function SubmittalDialog({
                   context="submittal"
                   submittalId={initialSubmittal.id}
                   projectId={projectId}
-                  onBatchComplete={() => setDocumentRefreshKey((prev) => prev + 1)}
+                  onBatchComplete={() => {
+                    // Trigger document list refresh after batch upload completes
+                    documentListRef.current?.refresh()
+                  }}
                 />
-                <DocumentList submittalId={initialSubmittal.id} refreshKey={documentRefreshKey} />
+                <DocumentList ref={documentListRef} submittalId={initialSubmittal.id} />
               </div>
             )}
           </div>
