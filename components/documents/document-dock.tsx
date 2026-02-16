@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/sheet"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { getSignedDownloadUrl } from "@/lib/actions/documents"
+import { getSignedDownloadUrl, getSignedPreviewUrl, getSignedOpenUrl } from "@/lib/actions/documents"
 import { getPreviewText } from "@/lib/actions/documents-preview"
 import type { SubmittalDocument } from "@/lib/hooks/use-submittal-documents"
 
@@ -38,12 +38,14 @@ export function DocumentDock({
     loading: boolean
     error: string | null
     signedUrl: string | null
+    openUrl: string | null
     text: string | null
     isTruncated: boolean
   }>({
     loading: false,
     error: null,
     signedUrl: null,
+    openUrl: null,
     text: null,
     isTruncated: false,
   })
@@ -57,6 +59,7 @@ export function DocumentDock({
         loading: false,
         error: null,
         signedUrl: null,
+        openUrl: null,
         text: null,
         isTruncated: false,
       })
@@ -69,7 +72,7 @@ export function DocumentDock({
       try {
         const mimeType = document.mime_type
 
-        // PDF: get signed URL
+        // PDF: get preview signed URL (inline, not forced download)
         if (mimeType === "application/pdf") {
           // Check cache first (60s TTL)
           const now = Date.now()
@@ -78,13 +81,14 @@ export function DocumentDock({
               loading: false,
               error: null,
               signedUrl: urlCacheRef.current.url,
+              openUrl: null,
               text: null,
               isTruncated: false,
             })
             return
           }
 
-          const result = await getSignedDownloadUrl({ document_id: document.id, expires_in: 120 })
+          const result = await getSignedPreviewUrl({ document_id: document.id, expires_in: 120 })
 
           if (result.success && result.data) {
             urlCacheRef.current = {
@@ -96,11 +100,34 @@ export function DocumentDock({
               loading: false,
               error: null,
               signedUrl: result.data.url,
+              openUrl: null,
               text: null,
               isTruncated: false,
             })
           } else {
-            throw new Error(result.error || "Failed to get signed URL")
+            throw new Error(result.error || "Failed to get preview URL")
+          }
+        }
+        // DOCX/XLSX: get open URL for opening with default app
+        else if (
+          ["application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/msword",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "application/vnd.ms-excel"].includes(mimeType)
+        ) {
+          const result = await getSignedOpenUrl({ document_id: document.id, expires_in: 120 })
+
+          if (result.success && result.data) {
+            setPreviewState({
+              loading: false,
+              error: null,
+              signedUrl: null,
+              openUrl: result.data.url,
+              text: null,
+              isTruncated: false,
+            })
+          } else {
+            throw new Error(result.error || "Failed to get open URL")
           }
         }
         // Text/CSV: get preview text
@@ -112,6 +139,7 @@ export function DocumentDock({
               loading: false,
               error: null,
               signedUrl: null,
+              openUrl: null,
               text: result.data.text,
               isTruncated: result.data.isTruncated,
             })
@@ -125,6 +153,7 @@ export function DocumentDock({
             loading: false,
             error: null,
             signedUrl: null,
+            openUrl: null,
             text: null,
             isTruncated: false,
           })
@@ -135,6 +164,7 @@ export function DocumentDock({
           loading: false,
           error: err instanceof Error ? err.message : "Failed to load preview",
           signedUrl: null,
+          openUrl: null,
           text: null,
           isTruncated: false,
         })
@@ -145,6 +175,13 @@ export function DocumentDock({
   }, [document, open])
 
   if (!document) return null
+
+  const handleOpen = useCallback(() => {
+    if (previewState.openUrl) {
+      // Open in same tab without forcing download
+      window.location.assign(previewState.openUrl)
+    }
+  }, [previewState.openUrl])
 
   const formatBytes = (bytes: number) => {
     if (bytes < 1024) return `${bytes} B`
@@ -162,7 +199,15 @@ export function DocumentDock({
     })
   }
 
-  const canPreview = ["application/pdf", "text/plain", "text/csv"].includes(document.mime_type)
+  const canPreview = [
+    "application/pdf",
+    "text/plain",
+    "text/csv",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/msword",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.ms-excel",
+  ].includes(document.mime_type)
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -209,6 +254,19 @@ export function DocumentDock({
                 </>
               )}
             </Button>
+            {previewState.openUrl && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleOpen}
+                disabled={isDownloading || isDeleting}
+                className="gap-2"
+              >
+                <FileText className="w-4 h-4" />
+                Open
+              </Button>
+            )}
             <Button
               type="button"
               variant="outline"
@@ -248,7 +306,7 @@ export function DocumentDock({
               </div>
             </div>
           ) : previewState.signedUrl ? (
-            // PDF preview
+            // PDF preview inline
             <iframe
               src={previewState.signedUrl}
               className="w-full h-full border-0"
@@ -268,8 +326,23 @@ export function DocumentDock({
                 </pre>
               </div>
             </ScrollArea>
+          ) : previewState.openUrl ? (
+            // DOCX/XLSX: no inline preview
+            <div className="h-full flex items-center justify-center p-6">
+              <div className="text-center space-y-4">
+                <FileText className="w-16 h-16 mx-auto text-muted-foreground/50" />
+                <div className="space-y-2">
+                  <p className="text-lg font-medium">No inline preview available</p>
+                  <p className="text-sm text-muted-foreground">
+                    This file type cannot be previewed in the browser.
+                    <br />
+                    Click "Open" to use your device's default app.
+                  </p>
+                </div>
+              </div>
+            </div>
           ) : !canPreview ? (
-            // No preview available
+            // No preview available for other types
             <div className="h-full flex items-center justify-center p-6">
               <div className="text-center space-y-4">
                 <FileText className="w-16 h-16 mx-auto text-muted-foreground/50" />

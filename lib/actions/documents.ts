@@ -289,6 +289,7 @@ export async function getSignedDownloadUrl(input: GetSignedUrlInput) {
       throw new Error("Document not found or access denied")
     }
 
+    // Generate signed URL WITH download: true to force download
     const { data: signedUrlData, error: signedUrlError } = await supabase.storage
       .from(document.bucket)
       .createSignedUrl(document.path, expiresIn, {
@@ -313,6 +314,94 @@ export async function getSignedDownloadUrl(input: GetSignedUrlInput) {
     return {
       success: false,
       error: error instanceof Error ? error.message : "Failed to generate download URL",
+    }
+  }
+}
+
+export async function getSignedPreviewUrl(input: GetSignedUrlInput) {
+  try {
+    const validated = GetSignedUrlSchema.parse(input)
+    const expiresIn = validated.expires_in || 300
+
+    const supabase = await createClient()
+
+    const { data: document, error: fetchError } = await supabase
+      .from("documents")
+      .select("*")
+      .eq("id", validated.document_id)
+      .single()
+
+    if (fetchError) {
+      throw new Error("Document not found or access denied")
+    }
+
+    // Generate signed URL WITHOUT download: true to allow inline display
+    const { data: signedUrlData, error: signedUrlError } = await supabase.storage
+      .from(document.bucket)
+      .createSignedUrl(document.path, expiresIn)
+
+    if (signedUrlError || !signedUrlData) {
+      throw new Error("Failed to generate preview URL")
+    }
+
+    return {
+      success: true,
+      data: {
+        url: signedUrlData.signedUrl,
+        expiresAt: new Date(Date.now() + expiresIn * 1000).toISOString(),
+        original_filename: document.original_filename,
+        mime_type: document.mime_type,
+        size_bytes: document.size_bytes,
+      },
+    }
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to generate preview URL",
+    }
+  }
+}
+
+export async function getSignedOpenUrl(input: GetSignedUrlInput) {
+  try {
+    const validated = GetSignedUrlSchema.parse(input)
+    const expiresIn = validated.expires_in || 300
+
+    const supabase = await createClient()
+
+    const { data: document, error: fetchError } = await supabase
+      .from("documents")
+      .select("*")
+      .eq("id", validated.document_id)
+      .single()
+
+    if (fetchError) {
+      throw new Error("Document not found or access denied")
+    }
+
+    // Generate signed URL WITHOUT download: true for opening with default app
+    const { data: signedUrlData, error: signedUrlError } = await supabase.storage
+      .from(document.bucket)
+      .createSignedUrl(document.path, expiresIn)
+
+    if (signedUrlError || !signedUrlData) {
+      throw new Error("Failed to generate open URL")
+    }
+
+    return {
+      success: true,
+      data: {
+        url: signedUrlData.signedUrl,
+        expiresAt: new Date(Date.now() + expiresIn * 1000).toISOString(),
+        original_filename: document.original_filename,
+        mime_type: document.mime_type,
+        size_bytes: document.size_bytes,
+      },
+    }
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to generate open URL",
     }
   }
 }
