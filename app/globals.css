@@ -117,61 +117,46 @@
 }
 
 @layer base {
-  /* Native scrollbars - WebKit (Chrome, Edge, Safari) */
-  ::-webkit-scrollbar {
-    width: 12px;
-    height: 12px;
+  * {
+    @apply border-border;
   }
-
-  ::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  ::-webkit-scrollbar-thumb {
-    border-radius: 9999px;
-    background-color: hsl(var(--foreground) / 0.22);
-    border: 3px solid transparent;
-    background-clip: content-box;
-  }
-
-  ::-webkit-scrollbar-thumb:hover {
-    background-color: hsl(var(--foreground) / 0.32);
-  }
-
-  ::-webkit-scrollbar-thumb:active {
-    background-color: hsl(var(--foreground) / 0.42);
-  }
-
-  ::-webkit-scrollbar-corner {
-    background: transparent;
-  }
-
-  /* Native scrollbars - Firefox */
-  html {
-    scrollbar-width: thin;
-    scrollbar-color: hsl(var(--foreground) / 0.22) transparent;
-  }
-
-  /* Apply scrollbar theme to all scroll containers */
-  html,
   body {
-    scrollbar-color: hsl(var(--foreground) / 0.22) transparent;
+    @apply bg-background text-foreground;
   }
+}
 
-  /* Dark mode adjustments for better contrast */
-  .dark {
-    scrollbar-color: hsl(var(--foreground) / 0.28) transparent;
-  }
+/* Theme-aware scrollbar styling */
+/* WebKit browsers (Chrome, Edge, Safari) */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
 
-  .dark ::-webkit-scrollbar-thumb {
-    background-color: hsl(var(--foreground) / 0.28);
-  }
+::-webkit-scrollbar-track {
+  background: transparent;
+}
 
-  .dark ::-webkit-scrollbar-thumb:hover {
-    background-color: hsl(var(--foreground) / 0.38);
-  }
+::-webkit-scrollbar-thumb {
+  background-color: hsl(var(--muted-foreground) / 0.35);
+  border-radius: 9999px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
 
-  .dark ::-webkit-scrollbar-thumb:active {
-    background-color: hsl(var(--foreground) / 0.48);
-  }
+::-webkit-scrollbar-thumb:hover {
+  background-color: hsl(var(--muted-foreground) / 0.50);
+}
+
+::-webkit-scrollbar-thumb:active {
+  background-color: hsl(var(--muted-foreground) / 0.65);
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Firefox */
+html {
+  scrollbar-width: thin;
+  scrollbar-color: hsl(var(--muted-foreground) / 0.55) transparent;
 }
