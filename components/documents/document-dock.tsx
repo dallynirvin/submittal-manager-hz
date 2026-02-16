@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useEffect, useCallback, useRef } from "react"
-import { Download, Trash2, X, FileText, Loader2, AlertCircle } from "lucide-react"
+import { Download, Trash2, X, FileText, Loader2, AlertCircle, GripVertical } from "lucide-react"
 import {
   Sheet,
   SheetContent,
@@ -24,6 +24,11 @@ interface DocumentDockProps {
   isDownloading?: boolean
   isDeleting?: boolean
 }
+
+const STORAGE_KEY = "documentDockWidth"
+const DEFAULT_WIDTH = 640 // px
+const MIN_WIDTH = 360 // px
+const MAX_WIDTH = 900 // px
 
 export function DocumentDock({
   document,
@@ -50,6 +55,9 @@ export function DocumentDock({
     isTruncated: false,
   })
 
+  const [dockWidth, setDockWidth] = useState(DEFAULT_WIDTH)
+  const [isResizing, setIsResizing] = useState(false)
+  const contentRef = useRef<HTMLDivElement>(null)
   const urlCacheRef = useRef<{ url: string; expiresAt: number } | null>(null)
 
   // Define handleOpen callback before any early returns
@@ -59,6 +67,53 @@ export function DocumentDock({
       window.location.assign(previewState.openUrl)
     }
   }, [previewState.openUrl])
+
+  // Load dock width from localStorage on mount
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const savedWidth = localStorage.getItem(STORAGE_KEY)
+      if (savedWidth) {
+        const width = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, parseInt(savedWidth, 10)))
+        setDockWidth(width)
+      }
+    }
+  }, [])
+
+  // Save dock width to localStorage when it changes
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      localStorage.setItem(STORAGE_KEY, dockWidth.toString())
+    }
+  }, [dockWidth])
+
+  // Handle resize drag
+  const handleResizeStart = useCallback(() => {
+    setIsResizing(true)
+  }, [])
+
+  useEffect(() => {
+    if (!isResizing) return
+
+    const handleMouseMove = (e: MouseEvent) => {
+      if (!contentRef.current) return
+      
+      const rect = contentRef.current.getBoundingClientRect()
+      const newWidth = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, rect.right - e.clientX))
+      setDockWidth(newWidth)
+    }
+
+    const handleMouseUp = () => {
+      setIsResizing(false)
+    }
+
+    document.addEventListener("mousemove", handleMouseMove)
+    document.addEventListener("mouseup", handleMouseUp)
+
+    return () => {
+      document.removeEventListener("mousemove", handleMouseMove)
+      document.removeEventListener("mouseup", handleMouseUp)
+    }
+  }, [isResizing])
 
   // Load preview when document changes
   useEffect(() => {
@@ -212,8 +267,22 @@ export function DocumentDock({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-full sm:w-[600px] sm:max-w-[600px] flex flex-col p-0">
-        <SheetHeader className="px-6 py-4 border-b border-border">
+      <SheetContent
+        ref={contentRef}
+        side="right"
+        className="!p-0 flex flex-col !w-full"
+        style={{ maxWidth: `${dockWidth}px` }}
+      >
+        {/* Resize handle on left edge */}
+        <div
+          onMouseDown={handleResizeStart}
+          className={`absolute left-0 top-0 bottom-0 w-1 bg-transparent hover:bg-primary/50 cursor-col-resize transition-colors ${
+            isResizing ? "bg-primary" : ""
+          }`}
+          title="Drag to resize"
+        />
+
+        <SheetHeader className="px-6 py-4 border-b border-border flex-shrink-0">
           <div className="flex items-start justify-between gap-4">
             <div className="flex-1 min-w-0">
               <SheetTitle className="text-lg font-semibold truncate">{document.original_filename}</SheetTitle>
@@ -291,7 +360,7 @@ export function DocumentDock({
           </div>
         </SheetHeader>
 
-        <div className="flex-1 overflow-hidden">
+        <div className="flex-1 overflow-hidden min-h-0">
           {previewState.loading ? (
             <div className="h-full flex items-center justify-center">
               <div className="text-center space-y-2">
