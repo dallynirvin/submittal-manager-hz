@@ -1,32 +1,78 @@
 export type SubmittalStatus =
   | "Unplanned"
   | "Planned"
-  | "Upcoming"
   | "Active"
   | "Waiting"
   | "Pending"
   | "Approved"
   | "Rejected"
+  | "Overdue"
 
 export interface Submittal {
-  id: number
-  dueDate: string
+  id: string
+  due_date: string
   title: string
   project: string
+  project_id?: string // Added optional project_id for foreign key relationship
+  organization_id?: string // Added organization_id for direct filtering
   status: SubmittalStatus
-  leadTime: string
-  startDate: string
+  lead_time: number
+  anchor_date: string
+  created_at?: string
+}
+
+export interface Project {
+  id: string
+  name: string
+  total: number
+  overdue: number
+  status: string
+  organization_id: string // Added organization_id
+  created_at?: string
+  start_date?: string | null
+  end_date?: string | null
+  archived?: boolean
+  storage_folder_id?: string | null
+  storage_folder_path?: string | null
+  client_name?: string | null
+  client_reference?: string | null
+  location?: string | null
+  timezone?: string | null
+  created_by_user_id?: string | null
+  updated_at?: string
+}
+
+export interface Organization {
+  id: string
+  name: string
+  created_at?: string
+}
+
+export interface UserProfile {
+  id: string
+  organization_id: string
+  email?: string
+  created_at?: string
+  first_name?: string
+  last_name?: string
+  phone_number?: string
+  role?: "Admin" | "Manager" | "Member" | "Viewer"
+  job_title?: string
+  department?: string
+  timezone?: string
+  avatar_url?: string
+  updated_at?: string
 }
 
 export const SUBMITTAL_STATUSES: SubmittalStatus[] = [
   "Unplanned",
-  "Planned",
-  "Upcoming",
+  "Planned", // Added Planned status to the array
   "Active",
   "Waiting",
   "Pending",
   "Approved",
   "Rejected",
+  "Overdue",
 ]
 
 export const getStatusConfig = (status: SubmittalStatus) => {
@@ -37,14 +83,9 @@ export const getStatusConfig = (status: SubmittalStatus) => {
       description: "Timeline not planned yet",
     },
     Planned: {
-      bg: "bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300",
-      icon: "Calendar",
-      description: "Due date and lead time set",
-    },
-    Upcoming: {
-      bg: "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300",
-      icon: "Clock",
-      description: "Entering prep window",
+      bg: "bg-indigo-100 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300",
+      icon: "CalendarCheck",
+      description: "Scheduled and ready to begin",
     },
     Active: {
       bg: "bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300",
@@ -67,25 +108,29 @@ export const getStatusConfig = (status: SubmittalStatus) => {
       description: "Accepted and approved",
     },
     Rejected: {
-      bg: "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300",
+      bg: "bg-red-200 text-red-800 dark:bg-red-950/50 dark:text-red-400",
       icon: "XCircle",
       description: "Rejected, needs revision",
+    },
+    Overdue: {
+      bg: "bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-300",
+      icon: "AlertTriangle",
+      description: "Past due date, requires immediate attention",
     },
   }
   return config[status]
 }
 
-// For calendar visualization
 export const getStatusColor = (status: SubmittalStatus): string => {
   const colors: Record<SubmittalStatus, string> = {
     Unplanned: "#eab308",
-    Planned: "#9ca3af",
-    Upcoming: "#3b82f6",
+    Planned: "#6366f1",
     Active: "#a855f7",
     Waiting: "#f59e0b",
     Pending: "#06b6d4",
     Approved: "#10b981",
-    Rejected: "#ef4444",
+    Rejected: "#dc2626",
+    Overdue: "#f97316",
   }
   return colors[status]
 }

@@ -32,3 +32,5 @@ export function SubmittalStatusBadge({ status, variant = "badge" }: SubmittalSta
 
   return <Badge className={config.bg}>{status}</Badge>
 }
+
+export default SubmittalStatusBadge

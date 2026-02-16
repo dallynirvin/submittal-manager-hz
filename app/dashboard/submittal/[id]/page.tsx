@@ -1,40 +1,85 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { ChevronLeft, AlertCircle } from "lucide-react"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { SubmittalStatusBadge } from "@/components/ui/submittal-status-badge"
 import { type SubmittalStatus, SUBMITTAL_STATUSES, getStatusConfig, type Submittal } from "@/lib/types/submittal"
+import { createBrowserClient } from "@/lib/supabase/client"
 
-// Mock submittal data - in a real app, this would come from the API
-const mockSubmittal: Submittal & { description: string; notes: string } = {
-  id: 1,
-  dueDate: "2025-01-10",
-  title: "HVAC System Specification",
-  project: "West Tower",
-  status: "Upcoming",
-  leadTime: "8 days",
-  startDate: "2025-01-02",
-  description:
-    "Complete HVAC system specifications for the West Tower project including equipment sizing and ductwork design.",
-  notes: "Waiting for mechanical engineer review of preliminary drawings.",
-}
+type SubmittalDetail = Submittal & { description: string; notes: string }
 
 export default function SubmittalDetailPage({ params }: { params: { id: string } }) {
-  const [status, setStatus] = useState<SubmittalStatus>(mockSubmittal.status)
+  const [submittal, setSubmittal] = useState<Submittal | null>(null)
+  const [status, setStatus] = useState<SubmittalStatus>("Active") // Changed default status from "Upcoming" to "Active"
   const [isSaving, setIsSaving] = useState(false)
+  const [isLoading, setIsLoading] = useState(true)
+
+  useEffect(() => {
+    const fetchSubmittal = async () => {
+      const supabase = createBrowserClient()
+      const { data, error } = await supabase.from("submittals").select("*").eq("id", params.id).single()
+
+      if (error) {
+        console.error("Error fetching submittal:", error)
+        setIsLoading(false)
+        return
+      }
+
+      if (data) {
+        setSubmittal(data)
+        setStatus(data.status)
+      }
+      setIsLoading(false)
+    }
+
+    fetchSubmittal()
+  }, [params.id])
+
+  const handleStatusChange = async (newStatus: SubmittalStatus) => {
+    if (!submittal) return
+
+    setIsSaving(true)
+    const supabase = createBrowserClient()
+
+    const { error } = await supabase.from("submittals").update({ status: newStatus }).eq("id", params.id)
+
+    if (error) {
+      console.error("Error updating status:", error)
+    } else {
+      setStatus(newStatus)
+      setSubmittal({ ...submittal, status: newStatus })
+    }
+
+    setIsSaving(false)
+  }
+
   const statusConfig = getStatusConfig(status)
   const isUnplanned = status === "Unplanned"
   const isWaitingExternal = status === "Waiting"
 
-  const handleStatusChange = async (newStatus: SubmittalStatus) => {
-    setIsSaving(true)
-    // In a real app, make API call here
-    await new Promise((resolve) => setTimeout(resolve, 500))
-    setStatus(newStatus)
-    setIsSaving(false)
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center">
+        <div className="text-gray-600 dark:text-gray-400">Loading submittal...</div>
+      </div>
+    )
+  }
+
+  if (!submittal) {
+    return (
+      <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center">
+        <div className="text-center">
+          <h1 className="text-2xl font-bold text-gray-900 dark:text-white mb-2">Submittal Not Found</h1>
+          <p className="text-gray-600 dark:text-gray-400 mb-4">The submittal you're looking for doesn't exist.</p>
+          <Link href="/dashboard">
+            <Button>Return to Dashboard</Button>
+          </Link>
+        </div>
+      </div>
+    )
   }
 
   return (
@@ -51,10 +96,10 @@ export default function SubmittalDetailPage({ params }: { params: { id: string }
             </Link>
             <div>
               <div className="flex items-center gap-3 mb-2">
-                <h1 className="text-2xl font-bold text-gray-900 dark:text-white">{mockSubmittal.title}</h1>
+                <h1 className="text-2xl font-bold text-gray-900 dark:text-white">{submittal.title}</h1>
                 <SubmittalStatusBadge status={status} variant="full" />
               </div>
-              <p className="text-sm text-gray-600 dark:text-gray-400">Project: {mockSubmittal.project}</p>
+              <p className="text-sm text-gray-600 dark:text-gray-400">Project: {submittal.project}</p>
             </div>
           </div>
         </div>
@@ -117,29 +162,23 @@ export default function SubmittalDetailPage({ params }: { params: { id: string }
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase">Due Date</label>
-                  <p className="text-lg font-semibold text-gray-900 dark:text-white mt-1">{mockSubmittal.dueDate}</p>
+                  <p className="text-lg font-semibold text-gray-900 dark:text-white mt-1">{submittal.due_date}</p>
                 </div>
                 <div>
                   <label className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase">Lead Time</label>
-                  <p className="text-lg font-semibold text-gray-900 dark:text-white mt-1">{mockSubmittal.leadTime}</p>
+                  <p className="text-lg font-semibold text-gray-900 dark:text-white mt-1">{submittal.lead_time} days</p>
                 </div>
                 <div>
                   <label className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase">
-                    Start Preparing
+                    Anchor Date
                   </label>
-                  <p className="text-lg font-semibold text-gray-900 dark:text-white mt-1">{mockSubmittal.startDate}</p>
+                  <p className="text-lg font-semibold text-gray-900 dark:text-white mt-1">{submittal.anchor_date}</p>
                 </div>
                 <div>
                   <label className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase">Project</label>
-                  <p className="text-lg font-semibold text-gray-900 dark:text-white mt-1">{mockSubmittal.project}</p>
+                  <p className="text-lg font-semibold text-gray-900 dark:text-white mt-1">{submittal.project}</p>
                 </div>
               </div>
-            </div>
-
-            {/* Description */}
-            <div className="bg-white dark:bg-[#1a1a1f] rounded-lg border border-gray-200 dark:border-gray-800 p-6">
-              <h2 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">Description</h2>
-              <p className="text-gray-600 dark:text-gray-400">{mockSubmittal.description}</p>
             </div>
           </div>
 
@@ -149,12 +188,6 @@ export default function SubmittalDetailPage({ params }: { params: { id: string }
             <div className={`rounded-lg border p-6 ${statusConfig.bg}`}>
               <p className="text-sm font-medium mb-2">Current Status</p>
               <p className="text-xl font-bold">{status}</p>
-            </div>
-
-            {/* Notes */}
-            <div className="bg-white dark:bg-[#1a1a1f] rounded-lg border border-gray-200 dark:border-gray-800 p-6">
-              <h3 className="font-semibold text-gray-900 dark:text-white mb-3">Notes</h3>
-              <p className="text-sm text-gray-600 dark:text-gray-400">{mockSubmittal.notes}</p>
             </div>
           </div>
         </div>
