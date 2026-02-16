@@ -375,7 +375,14 @@ export default function Content() {
 
     try {
       // Validate required fields
+      if (!formData.title || formData.title.trim() === "") {
+        throw new Error("Please enter a submittal title")
+      }
+
       if (!formData.project || formData.project.trim() === "") {
+        if (projects.length === 0) {
+          throw new Error("No projects available. Please create a project first.")
+        }
         throw new Error("Please select a project")
       }
 
@@ -842,19 +849,24 @@ export default function Content() {
               <div className="space-y-2">
                 <Label htmlFor="project">Project</Label>
                 <Select
-                  value={formData.project}
+                  value={formData.project || ""}
                   onValueChange={(value) => setFormData({ ...formData, project: value })}
-                  required
                 >
                   <SelectTrigger id="project">
                     <SelectValue placeholder="Select project" />
                   </SelectTrigger>
                   <SelectContent>
-                    {projects.map((project) => (
-                      <SelectItem key={project.id} value={project.name}>
-                        {project.name}
+                    {projects.length === 0 ? (
+                      <SelectItem disabled value="no-projects">
+                        No projects available
                       </SelectItem>
-                    ))}
+                    ) : (
+                      projects.map((project) => (
+                        <SelectItem key={project.id} value={project.name}>
+                          {project.name}
+                        </SelectItem>
+                      ))
+                    )}
                   </SelectContent>
                 </Select>
               </div>
