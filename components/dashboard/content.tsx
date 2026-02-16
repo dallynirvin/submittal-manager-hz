@@ -101,6 +101,7 @@ export default function Content() {
   })
 
   const [error, setError] = useState<string | null>(null)
+  const [formErrors, setFormErrors] = useState<Record<string, string>>({})
 
   const [organizationId, setOrganizationId] = useState<string | null>(null)
 
@@ -370,34 +371,41 @@ export default function Content() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    setFormErrors({})
     setIsSubmitting(true)
     setError(null)
 
-    console.log("[v0] handleSubmit called with formData:", formData)
-    console.log("[v0] Projects available:", projects)
-
     try {
       // Validate required fields
+      const errors: Record<string, string> = {}
+
       if (!formData.title || formData.title.trim() === "") {
-        throw new Error("Please enter a submittal title")
+        errors.title = "Please enter a submittal title"
       }
 
       if (!formData.project || formData.project.trim() === "") {
-        console.log("[v0] Project field is empty. formData.project =", formData.project)
-        if (projects.length === 0) {
-          throw new Error("No projects available. Please create a project first.")
-        }
-        throw new Error("Please select a project")
+        errors.project = projects.length === 0 
+          ? "No projects available. Please create a project first." 
+          : "Please select a project"
       }
 
       if (!formData.anchor_date || formData.anchor_date.trim() === "") {
-        throw new Error("Please select an anchor date")
+        errors.anchor_date = "Please select an anchor date"
+      }
+
+      // If there are validation errors, show them and don't submit
+      if (Object.keys(errors).length > 0) {
+        setFormErrors(errors)
+        setIsSubmitting(false)
+        return
       }
 
       const anchorDate = new Date(formData.anchor_date)
 
       if (isNaN(anchorDate.getTime())) {
-        throw new Error("Invalid anchor date selected")
+        setFormErrors({ anchor_date: "Invalid anchor date selected" })
+        setIsSubmitting(false)
+        return
       }
 
       const leadTimeDays = Number.parseInt(formData.lead_time) || 0
@@ -443,12 +451,13 @@ export default function Content() {
         anchor_date: "",
         lead_time: "",
       })
+      setFormErrors({})
       setIsDialogOpen(false)
       await fetchData()
     } catch (error) {
       console.error("[v0] Error creating submittal:", error)
       const errorMessage = error instanceof Error ? error.message : "Failed to create submittal"
-      alert(errorMessage)
+      setError(errorMessage)
     } finally {
       setIsSubmitting(false)
     }
@@ -855,15 +864,11 @@ export default function Content() {
                 <Select
                   value={formData.project || ""}
                   onValueChange={(value) => {
-                    console.log("[v0] Project selected:", value)
-                    setFormData((prev) => {
-                      const updated = { ...prev, project: value }
-                      console.log("[v0] Updated formData:", updated)
-                      return updated
-                    })
+                    setFormData((prev) => ({ ...prev, project: value }))
+                    setFormErrors((prev) => ({ ...prev, project: "" }))
                   }}
                 >
-                  <SelectTrigger id="project">
+                  <SelectTrigger id="project" className={formErrors.project ? "border-red-500" : ""}>
                     <SelectValue placeholder="Select project" />
                   </SelectTrigger>
                   <SelectContent>
@@ -880,6 +885,12 @@ export default function Content() {
                     )}
                   </SelectContent>
                 </Select>
+                {formErrors.project && (
+                  <p className="text-sm text-red-600 dark:text-red-400 flex items-center gap-1">
+                    <AlertCircle className="w-4 h-4" />
+                    {formErrors.project}
+                  </p>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-4">
@@ -912,10 +923,23 @@ export default function Content() {
               </p>
             </div>
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setIsDialogOpen(false)} disabled={isSubmitting}>
+              <Button 
+                type="button" 
+                variant="outline" 
+                onClick={() => {
+                  setIsDialogOpen(false)
+                  setFormData({ title: "", project: "", anchor_date: "", lead_time: "" })
+                  setFormErrors({})
+                  setError(null)
+                }} 
+                disabled={isSubmitting}
+              >
                 Cancel
               </Button>
-              <Button type="submit" disabled={isSubmitting}>
+              <Button 
+                type="submit" 
+                disabled={isSubmitting || !formData.project || !formData.title || !formData.anchor_date}
+              >
                 {isSubmitting ? "Creating..." : "Create Submittal"}
               </Button>
             </DialogFooter>
