@@ -57,9 +57,9 @@ export function DocumentDock({
 
   const urlCacheRef = useRef<{ url: string; expiresAt: number } | null>(null)
   const [dockWidth, setDockWidth] = useState<number>(DEFAULT_WIDTH)
-  const isResizingRef = useRef(false)
-  const pointerStateRef = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null)
   const resizeHandleRef = useRef<HTMLDivElement>(null)
+  const isResizingRef = useRef(false)
+  const pointerIdRef = useRef<number | null>(null)
 
   // Load width from localStorage on mount (SSR safe)
   useEffect(() => {
@@ -74,46 +74,56 @@ export function DocumentDock({
     }
   }, [])
 
-  // Handle pointer events for resizing with pointer capture
+  // Handle pointer events for robust resizing with pointer capture
   useEffect(() => {
-    if (!isResizingRef.current || typeof window === "undefined") return
+    const handle = resizeHandleRef.current
+    if (!handle || typeof window === "undefined") return
+
+    const handlePointerDown = (e: PointerEvent) => {
+      e.preventDefault()
+      isResizingRef.current = true
+      pointerIdRef.current = e.pointerId
+      // Capture pointer to track it even if cursor moves away fast
+      handle.setPointerCapture(e.pointerId)
+    }
 
     const handlePointerMove = (e: PointerEvent) => {
-      if (!pointerStateRef.current) return
+      if (!isResizingRef.current || pointerIdRef.current !== e.pointerId) return
 
-      const { startX, startWidth } = pointerStateRef.current
-      // Since dock is on right: newWidth = window.innerWidth - clientX
-      const newWidth = window.innerWidth - e.clientX
-      
-      // Clamp between min and max
+      // Use stable formula: newWidth = clamp(window.innerWidth - e.clientX, MIN_WIDTH, MAX_WIDTH)
       const maxWidth = window.innerWidth * (MAX_WIDTH_VW / 100)
-      const clampedWidth = Math.max(MIN_WIDTH, Math.min(maxWidth, newWidth))
+      const newWidth = Math.max(MIN_WIDTH, Math.min(maxWidth, window.innerWidth - e.clientX))
       
-      setDockWidth(clampedWidth)
+      setDockWidth(newWidth)
     }
 
     const handlePointerUp = (e: PointerEvent) => {
-      if (!pointerStateRef.current) return
-      if (e.pointerId !== pointerStateRef.current.pointerId) return
+      if (pointerIdRef.current !== e.pointerId) return
 
       isResizingRef.current = false
-      pointerStateRef.current = null
-      
-      // Save to localStorage on pointerup
+      pointerIdRef.current = null
+
+      // Save to localStorage on pointer up
       if (typeof window !== "undefined") {
         localStorage.setItem(STORAGE_KEY, dockWidth.toString())
       }
 
-      window.removeEventListener("pointermove", handlePointerMove)
-      window.removeEventListener("pointerup", handlePointerUp)
+      // Release pointer capture
+      try {
+        handle.releasePointerCapture(e.pointerId)
+      } catch {
+        // Ignore if already released
+      }
     }
 
-    window.addEventListener("pointermove", handlePointerMove)
-    window.addEventListener("pointerup", handlePointerUp)
+    handle.addEventListener("pointerdown", handlePointerDown as EventListener)
+    window.addEventListener("pointermove", handlePointerMove as EventListener)
+    window.addEventListener("pointerup", handlePointerUp as EventListener)
 
     return () => {
-      window.removeEventListener("pointermove", handlePointerMove)
-      window.removeEventListener("pointerup", handlePointerUp)
+      handle.removeEventListener("pointerdown", handlePointerDown as EventListener)
+      window.removeEventListener("pointermove", handlePointerMove as EventListener)
+      window.removeEventListener("pointerup", handlePointerUp as EventListener)
     }
   }, [dockWidth])
 
@@ -275,29 +285,17 @@ export function DocumentDock({
     "application/vnd.ms-excel",
   ].includes(document.mime_type)
 
-  const handleResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handleResizeStart = (e: React.PointerEvent) => {
     e.preventDefault()
-    
-    // Set pointer capture to track pointer even if it leaves the element
-    if (resizeHandleRef.current) {
-      resizeHandleRef.current.setPointerCapture(e.pointerId)
-    }
-    
-    isResizingRef.current = true
-    pointerStateRef.current = {
-      pointerId: e.pointerId,
-      startX: e.clientX,
-      startWidth: dockWidth,
-    }
-  }
-
-  const handlePreventOutsideClick = (e: React.PointerEvent<HTMLDivElement>) => {
-    // Prevent outside clicks from closing the dialog
-    // Only allow the close button (SheetClose) to close the dialog
-    e.preventDefault()
+    // Pointer capture is set up in the useEffect above
   }
 
   const maxWidth = typeof window !== "undefined" ? (window.innerWidth * MAX_WIDTH_VW) / 100 : 1000
+
+  const handlePointerDownOutside = (e: React.PointerEvent) => {
+    // Prevent closing when clicking outside the dock
+    e.preventDefault()
+  }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -309,7 +307,7 @@ export function DocumentDock({
           minWidth: MIN_WIDTH,
           maxWidth: maxWidth,
         }}
-        onPointerDownOutside={handlePreventOutsideClick}
+        onPointerDownOutside={handlePointerDownOutside}
       >
         {/* Resize handle on left edge */}
         <div 

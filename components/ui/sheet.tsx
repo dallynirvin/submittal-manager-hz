@@ -55,14 +55,13 @@ interface SheetContentProps
 
 const SheetContent = React.forwardRef<
   React.ElementRef<typeof SheetPrimitive.Content>,
-  SheetContentProps & { onPointerDownOutside?: (e: React.PointerEvent) => void }
->(({ side = 'right', className, children, onPointerDownOutside, ...props }, ref) => (
+  SheetContentProps
+>(({ side = 'right', className, children, ...props }, ref) => (
   <SheetPortal>
     <SheetOverlay />
     <SheetPrimitive.Content
       ref={ref}
       className={cn(sheetVariants({ side }), className)}
-      onPointerDownOutside={onPointerDownOutside}
       {...props}
     >
       {children}
