@@ -56,9 +56,10 @@ export function DocumentDock({
   })
 
   const urlCacheRef = useRef<{ url: string; expiresAt: number } | null>(null)
-  const resizeContainerRef = useRef<HTMLDivElement>(null)
   const [dockWidth, setDockWidth] = useState<number>(DEFAULT_WIDTH)
   const [isResizing, setIsResizing] = useState(false)
+  const resizeStateRef = useRef<{ startX: number; startWidth: number } | null>(null)
+  const rafIdRef = useRef<number | null>(null)
 
   // Load width from localStorage on mount (SSR safe)
   useEffect(() => {
@@ -73,43 +74,59 @@ export function DocumentDock({
     }
   }, [])
 
-  // Save width to localStorage when it changes
-  useEffect(() => {
-    if (typeof window !== "undefined" && dockWidth !== DEFAULT_WIDTH) {
-      localStorage.setItem(STORAGE_KEY, dockWidth.toString())
-    }
-  }, [dockWidth])
-
-  // Handle resize observer to track container width
-  useEffect(() => {
-    if (!resizeContainerRef.current || typeof window === "undefined") return
-
-    const observer = new ResizeObserver((entries) => {
-      if (isResizing) return // Don't update while actively resizing
-      
-      for (const entry of entries) {
-        const newWidth = entry.contentRect.width
-        if (newWidth >= MIN_WIDTH && newWidth !== dockWidth) {
-          setDockWidth(Math.round(newWidth))
-        }
-      }
-    })
-
-    observer.observe(resizeContainerRef.current)
-    return () => observer.disconnect()
-  }, [dockWidth, isResizing])
-
-  // Add global mouseup listener to stop resizing
+  // Handle mouse events for resizing
   useEffect(() => {
     if (!isResizing || typeof window === "undefined") return
 
-    const handleMouseUp = () => {
-      setIsResizing(false)
+    const handleMouseMove = (e: MouseEvent) => {
+      if (!resizeStateRef.current) return
+
+      // Cancel any pending animation frame
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current)
+      }
+
+      // Throttle with requestAnimationFrame
+      rafIdRef.current = requestAnimationFrame(() => {
+        const { startX, startWidth } = resizeStateRef.current!
+        const deltaX = startX - e.clientX // Subtract because dock is on right
+        const newWidth = startWidth + deltaX
+
+        // Clamp between min and max
+        const maxWidth = window.innerWidth * (MAX_WIDTH_VW / 100)
+        const clampedWidth = Math.max(MIN_WIDTH, Math.min(maxWidth, newWidth))
+        
+        setDockWidth(clampedWidth)
+      })
     }
 
+    const handleMouseUp = () => {
+      setIsResizing(false)
+      resizeStateRef.current = null
+      
+      // Save to localStorage on mouseup
+      if (typeof window !== "undefined") {
+        localStorage.setItem(STORAGE_KEY, dockWidth.toString())
+      }
+
+      // Clean up RAF
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current)
+        rafIdRef.current = null
+      }
+    }
+
+    window.addEventListener("mousemove", handleMouseMove)
     window.addEventListener("mouseup", handleMouseUp)
-    return () => window.removeEventListener("mouseup", handleMouseUp)
-  }, [isResizing])
+
+    return () => {
+      window.removeEventListener("mousemove", handleMouseMove)
+      window.removeEventListener("mouseup", handleMouseUp)
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current)
+      }
+    }
+  }, [isResizing, dockWidth])
 
   // Define handleOpen callback before any early returns
   const handleOpen = useCallback(() => {
@@ -269,38 +286,37 @@ export function DocumentDock({
     "application/vnd.ms-excel",
   ].includes(document.mime_type)
 
+  const handleResizeStart = (e: React.MouseEvent) => {
+    e.preventDefault()
+    setIsResizing(true)
+    resizeStateRef.current = {
+      startX: e.clientX,
+      startWidth: dockWidth,
+    }
+  }
+
   const maxWidth = typeof window !== "undefined" ? (window.innerWidth * MAX_WIDTH_VW) / 100 : 1000
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent 
         side="right" 
-        className="w-full flex flex-col p-0 relative"
+        className="w-full sm:max-w-none flex flex-col p-0"
         style={{
           width: dockWidth,
           minWidth: MIN_WIDTH,
-          maxWidth: Math.min(maxWidth, dockWidth + 100),
+          maxWidth: maxWidth,
         }}
       >
-        {/* Resizable container wrapper */}
+        {/* Resize handle on left edge */}
         <div 
-          ref={resizeContainerRef}
-          className="absolute inset-0 flex flex-col"
-          style={{
-            resize: "horizontal",
-            overflow: "auto",
-          }}
+          className="absolute left-0 top-0 bottom-0 w-1 cursor-col-resize hover:bg-primary/20 transition-colors group z-50"
+          onMouseDown={handleResizeStart}
         >
-          {/* Subtle resize handle */}
-          <div 
-            className="absolute left-0 top-0 bottom-0 w-1 cursor-col-resize hover:bg-primary/20 transition-colors group z-50"
-            onMouseDown={() => setIsResizing(true)}
-            onMouseUp={() => setIsResizing(false)}
-          >
-            <div className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-12 bg-border group-hover:bg-primary/40 rounded-r transition-colors" />
-          </div>
+          <div className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-12 bg-border group-hover:bg-primary/40 rounded-r transition-colors" />
+        </div>
 
-        <SheetHeader className="px-6 py-4 border-b border-border flex-shrink-0">
+        <SheetHeader className="px-6 py-4 border-b border-border">
           <div className="flex items-start justify-between gap-4">
             <div className="flex-1 min-w-0">
               <SheetTitle className="text-lg font-semibold truncate">{document.original_filename}</SheetTitle>
@@ -445,7 +461,6 @@ export function DocumentDock({
               </div>
             </div>
           ) : null}
-        </div>
         </div>
       </SheetContent>
     </Sheet>
