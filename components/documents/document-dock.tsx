@@ -59,7 +59,7 @@ export function DocumentDock({
   const [dockWidth, setDockWidth] = useState<number>(DEFAULT_WIDTH)
   const resizeHandleRef = useRef<HTMLDivElement>(null)
   const isResizingRef = useRef(false)
-  const pointerIdRef = useRef<number | null>(null)
+  const startWidthRef = useRef(0)
 
   // Load width from localStorage on mount (SSR safe)
   useEffect(() => {
@@ -74,21 +74,13 @@ export function DocumentDock({
     }
   }, [])
 
-  // Handle pointer events for robust resizing with pointer capture
+  // Handle pointer events for robust resizing
+  // Listeners are attached on pointerdown and detached on pointerup/pointercancel
   useEffect(() => {
-    const handle = resizeHandleRef.current
-    if (!handle || typeof window === "undefined") return
-
-    const handlePointerDown = (e: PointerEvent) => {
-      e.preventDefault()
-      isResizingRef.current = true
-      pointerIdRef.current = e.pointerId
-      // Capture pointer to track it even if cursor moves away fast
-      handle.setPointerCapture(e.pointerId)
-    }
+    if (typeof window === "undefined") return
 
     const handlePointerMove = (e: PointerEvent) => {
-      if (!isResizingRef.current || pointerIdRef.current !== e.pointerId) return
+      if (!isResizingRef.current) return
 
       // Use stable formula: newWidth = clamp(window.innerWidth - e.clientX, MIN_WIDTH, MAX_WIDTH)
       const maxWidth = window.innerWidth * (MAX_WIDTH_VW / 100)
@@ -97,33 +89,43 @@ export function DocumentDock({
       setDockWidth(newWidth)
     }
 
-    const handlePointerUp = (e: PointerEvent) => {
-      if (pointerIdRef.current !== e.pointerId) return
-
+    const handlePointerUp = () => {
       isResizingRef.current = false
-      pointerIdRef.current = null
 
       // Save to localStorage on pointer up
-      if (typeof window !== "undefined") {
-        localStorage.setItem(STORAGE_KEY, dockWidth.toString())
-      }
+      localStorage.setItem(STORAGE_KEY, dockWidth.toString())
 
-      // Release pointer capture
-      try {
-        handle.releasePointerCapture(e.pointerId)
-      } catch {
-        // Ignore if already released
-      }
+      // Remove window listeners
+      window.removeEventListener("pointermove", handlePointerMove)
+      window.removeEventListener("pointerup", handlePointerUp)
+      window.removeEventListener("pointercancel", handlePointerUp)
     }
 
-    handle.addEventListener("pointerdown", handlePointerDown as EventListener)
-    window.addEventListener("pointermove", handlePointerMove as EventListener)
-    window.addEventListener("pointerup", handlePointerUp as EventListener)
+    const handlePointerDown = (e: PointerEvent) => {
+      e.preventDefault()
+      isResizingRef.current = true
+      startWidthRef.current = dockWidth
 
+      // Attach window listeners for move and up events
+      window.addEventListener("pointermove", handlePointerMove)
+      window.addEventListener("pointerup", handlePointerUp)
+      window.addEventListener("pointercancel", handlePointerUp)
+    }
+
+    const handle = resizeHandleRef.current
+    if (!handle) return
+
+    // Only attach the pointerdown listener to the handle itself
+    handle.addEventListener("pointerdown", handlePointerDown as EventListener)
+
+    // Cleanup function removes only the handle listener
+    // Window listeners are removed in handlePointerUp
     return () => {
       handle.removeEventListener("pointerdown", handlePointerDown as EventListener)
-      window.removeEventListener("pointermove", handlePointerMove as EventListener)
-      window.removeEventListener("pointerup", handlePointerUp as EventListener)
+      // Clean up any lingering window listeners on unmount
+      window.removeEventListener("pointermove", handlePointerMove)
+      window.removeEventListener("pointerup", handlePointerUp)
+      window.removeEventListener("pointercancel", handlePointerUp)
     }
   }, [dockWidth])
 
