@@ -74,17 +74,9 @@ export function DocumentDock({
     }
   }, [])
 
-  // Handle pointer events for resizing with pointer capture
+  // Handle pointer events for resizing
   useEffect(() => {
-    const handle = resizeHandleRef.current
-    if (!handle || typeof window === "undefined") return
-
-    const handlePointerDown = (e: PointerEvent) => {
-      e.preventDefault()
-      isResizingRef.current = true
-      // Set pointer capture to track pointer even if it moves fast or outside viewport
-      handle.setPointerCapture(e.pointerId)
-    }
+    if (typeof window === "undefined") return
 
     const handlePointerMove = (e: PointerEvent) => {
       if (!isResizingRef.current) return
@@ -98,11 +90,13 @@ export function DocumentDock({
         // Stable formula: newWidth = clamp(window.innerWidth - clientX, MIN_WIDTH, MAX_WIDTH)
         const maxWidth = window.innerWidth * (MAX_WIDTH_VW / 100)
         const newWidth = Math.max(MIN_WIDTH, Math.min(maxWidth, window.innerWidth - e.clientX))
+        console.log("[v0] Pointer move - calculated newWidth:", newWidth, "clientX:", e.clientX, "viewport:", window.innerWidth)
         setDockWidth(newWidth)
       })
     }
 
     const handlePointerUp = () => {
+      console.log("[v0] Pointer up - isResizing:", isResizingRef.current)
       isResizingRef.current = false
 
       // Save to localStorage on pointer up
@@ -117,12 +111,10 @@ export function DocumentDock({
       }
     }
 
-    handle.addEventListener("pointerdown", handlePointerDown as EventListener)
     window.addEventListener("pointermove", handlePointerMove as EventListener)
     window.addEventListener("pointerup", handlePointerUp as EventListener)
 
     return () => {
-      handle.removeEventListener("pointerdown", handlePointerDown as EventListener)
       window.removeEventListener("pointermove", handlePointerMove as EventListener)
       window.removeEventListener("pointerup", handlePointerUp as EventListener)
       if (rafIdRef.current !== null) {
@@ -289,9 +281,14 @@ export function DocumentDock({
     "application/vnd.ms-excel",
   ].includes(document.mime_type)
 
-  const handleResizeStart = (e: React.PointerEvent) => {
+  const handleResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    console.log("[v0] Resize started, pointer ID:", e.pointerId)
     e.preventDefault()
-    // Pointer capture is handled in the useEffect above
+    isResizingRef.current = true
+    // Set pointer capture on the div to track pointer movement
+    if (resizeHandleRef.current) {
+      resizeHandleRef.current.setPointerCapture(e.pointerId)
+    }
   }
 
   const maxWidth = typeof window !== "undefined" ? (window.innerWidth * MAX_WIDTH_VW) / 100 : 1000
