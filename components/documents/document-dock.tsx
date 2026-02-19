@@ -58,8 +58,7 @@ export function DocumentDock({
   const urlCacheRef = useRef<{ url: string; expiresAt: number } | null>(null)
   const [dockWidth, setDockWidth] = useState<number>(DEFAULT_WIDTH)
   const resizeHandleRef = useRef<HTMLDivElement>(null)
-  const isResizingRef = useRef(false)
-  const rafIdRef = useRef<number | null>(null)
+  const resizeStateRef = useRef<{ startX: number; startWidth: number } | null>(null)
 
   // Load width from localStorage on mount (SSR safe)
   useEffect(() => {
@@ -79,36 +78,26 @@ export function DocumentDock({
     if (typeof window === "undefined") return
 
     const handlePointerMove = (e: PointerEvent) => {
-      if (!isResizingRef.current) return
+      if (!resizeStateRef.current) return
 
-      if (rafIdRef.current !== null) {
-        cancelAnimationFrame(rafIdRef.current)
-      }
+      // Calculate delta from start position
+      const deltaX = resizeStateRef.current.startX - e.clientX
+      const newWidth = resizeStateRef.current.startWidth + deltaX
 
-      // Use RAF for smooth, throttled updates
-      rafIdRef.current = requestAnimationFrame(() => {
-        // Stable formula: newWidth = clamp(window.innerWidth - clientX, MIN_WIDTH, MAX_WIDTH)
-        const maxWidth = window.innerWidth * (MAX_WIDTH_VW / 100)
-        const newWidth = Math.max(MIN_WIDTH, Math.min(maxWidth, window.innerWidth - e.clientX))
-        console.log("[v0] Pointer move - calculated newWidth:", newWidth, "clientX:", e.clientX, "viewport:", window.innerWidth)
-        setDockWidth(newWidth)
-      })
+      // Clamp between min and max
+      const maxWidth = window.innerWidth * (MAX_WIDTH_VW / 100)
+      const clampedWidth = Math.max(MIN_WIDTH, Math.min(maxWidth, newWidth))
+      
+      setDockWidth(clampedWidth)
     }
 
     const handlePointerUp = () => {
-      console.log("[v0] Pointer up - isResizing:", isResizingRef.current)
-      isResizingRef.current = false
+      if (!resizeStateRef.current) return
+      
+      resizeStateRef.current = null
 
       // Save to localStorage on pointer up
-      if (typeof window !== "undefined") {
-        localStorage.setItem(STORAGE_KEY, dockWidth.toString())
-      }
-
-      // Clean up RAF
-      if (rafIdRef.current !== null) {
-        cancelAnimationFrame(rafIdRef.current)
-        rafIdRef.current = null
-      }
+      localStorage.setItem(STORAGE_KEY, dockWidth.toString())
     }
 
     window.addEventListener("pointermove", handlePointerMove as EventListener)
@@ -117,9 +106,6 @@ export function DocumentDock({
     return () => {
       window.removeEventListener("pointermove", handlePointerMove as EventListener)
       window.removeEventListener("pointerup", handlePointerUp as EventListener)
-      if (rafIdRef.current !== null) {
-        cancelAnimationFrame(rafIdRef.current)
-      }
     }
   }, [dockWidth])
 
@@ -282,12 +268,10 @@ export function DocumentDock({
   ].includes(document.mime_type)
 
   const handleResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
-    console.log("[v0] Resize started, pointer ID:", e.pointerId)
     e.preventDefault()
-    isResizingRef.current = true
-    // Set pointer capture on the div to track pointer movement
-    if (resizeHandleRef.current) {
-      resizeHandleRef.current.setPointerCapture(e.pointerId)
+    resizeStateRef.current = {
+      startX: e.clientX,
+      startWidth: dockWidth,
     }
   }
 
