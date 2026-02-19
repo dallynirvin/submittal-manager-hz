@@ -59,7 +59,7 @@ export function DocumentDock({
   const [dockWidth, setDockWidth] = useState<number>(DEFAULT_WIDTH)
   const resizeHandleRef = useRef<HTMLDivElement>(null)
   const isResizingRef = useRef(false)
-  const startWidthRef = useRef(0)
+  const rafIdRef = useRef<number | null>(null)
 
   // Load width from localStorage on mount (SSR safe)
   useEffect(() => {
@@ -74,58 +74,60 @@ export function DocumentDock({
     }
   }, [])
 
-  // Handle pointer events for robust resizing
-  // Listeners are attached on pointerdown and detached on pointerup/pointercancel
+  // Handle pointer events for resizing with pointer capture
   useEffect(() => {
-    if (typeof window === "undefined") return
+    const handle = resizeHandleRef.current
+    if (!handle || typeof window === "undefined") return
+
+    const handlePointerDown = (e: PointerEvent) => {
+      e.preventDefault()
+      isResizingRef.current = true
+      // Set pointer capture to track pointer even if it moves fast or outside viewport
+      handle.setPointerCapture(e.pointerId)
+    }
 
     const handlePointerMove = (e: PointerEvent) => {
       if (!isResizingRef.current) return
 
-      // Use stable formula: newWidth = clamp(window.innerWidth - e.clientX, MIN_WIDTH, MAX_WIDTH)
-      const maxWidth = window.innerWidth * (MAX_WIDTH_VW / 100)
-      const newWidth = Math.max(MIN_WIDTH, Math.min(maxWidth, window.innerWidth - e.clientX))
-      
-      setDockWidth(newWidth)
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current)
+      }
+
+      // Use RAF for smooth, throttled updates
+      rafIdRef.current = requestAnimationFrame(() => {
+        // Stable formula: newWidth = clamp(window.innerWidth - clientX, MIN_WIDTH, MAX_WIDTH)
+        const maxWidth = window.innerWidth * (MAX_WIDTH_VW / 100)
+        const newWidth = Math.max(MIN_WIDTH, Math.min(maxWidth, window.innerWidth - e.clientX))
+        setDockWidth(newWidth)
+      })
     }
 
     const handlePointerUp = () => {
       isResizingRef.current = false
 
       // Save to localStorage on pointer up
-      localStorage.setItem(STORAGE_KEY, dockWidth.toString())
+      if (typeof window !== "undefined") {
+        localStorage.setItem(STORAGE_KEY, dockWidth.toString())
+      }
 
-      // Remove window listeners
-      window.removeEventListener("pointermove", handlePointerMove)
-      window.removeEventListener("pointerup", handlePointerUp)
-      window.removeEventListener("pointercancel", handlePointerUp)
+      // Clean up RAF
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current)
+        rafIdRef.current = null
+      }
     }
 
-    const handlePointerDown = (e: PointerEvent) => {
-      e.preventDefault()
-      isResizingRef.current = true
-      startWidthRef.current = dockWidth
-
-      // Attach window listeners for move and up events
-      window.addEventListener("pointermove", handlePointerMove)
-      window.addEventListener("pointerup", handlePointerUp)
-      window.addEventListener("pointercancel", handlePointerUp)
-    }
-
-    const handle = resizeHandleRef.current
-    if (!handle) return
-
-    // Only attach the pointerdown listener to the handle itself
     handle.addEventListener("pointerdown", handlePointerDown as EventListener)
+    window.addEventListener("pointermove", handlePointerMove as EventListener)
+    window.addEventListener("pointerup", handlePointerUp as EventListener)
 
-    // Cleanup function removes only the handle listener
-    // Window listeners are removed in handlePointerUp
     return () => {
       handle.removeEventListener("pointerdown", handlePointerDown as EventListener)
-      // Clean up any lingering window listeners on unmount
-      window.removeEventListener("pointermove", handlePointerMove)
-      window.removeEventListener("pointerup", handlePointerUp)
-      window.removeEventListener("pointercancel", handlePointerUp)
+      window.removeEventListener("pointermove", handlePointerMove as EventListener)
+      window.removeEventListener("pointerup", handlePointerUp as EventListener)
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current)
+      }
     }
   }, [dockWidth])
 
@@ -289,13 +291,13 @@ export function DocumentDock({
 
   const handleResizeStart = (e: React.PointerEvent) => {
     e.preventDefault()
-    // Pointer capture is set up in the useEffect above
+    // Pointer capture is handled in the useEffect above
   }
 
   const maxWidth = typeof window !== "undefined" ? (window.innerWidth * MAX_WIDTH_VW) / 100 : 1000
 
-  const handlePointerDownOutside = (e: React.PointerEvent) => {
-    // Prevent closing when clicking outside the dock
+  // Prevent closing when clicking outside the dock
+  const handleInteractOutside = (e: Event) => {
     e.preventDefault()
   }
 
@@ -309,7 +311,7 @@ export function DocumentDock({
           minWidth: MIN_WIDTH,
           maxWidth: maxWidth,
         }}
-        onPointerDownOutside={handlePointerDownOutside}
+        onInteractOutside={handleInteractOutside}
       >
         {/* Resize handle on left edge */}
         <div 
