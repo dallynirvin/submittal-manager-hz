@@ -4,7 +4,7 @@ import React, { useReducer, useRef, useCallback, useEffect } from "react"
 import { Upload, X, RefreshCw, Check, AlertCircle, Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { createBrowserClient } from "@/lib/supabase/client"
-import { registerDocument, deleteDocument } from "@/lib/actions/documents"
+import { registerDocument, deleteDocument, linkDocumentToSubmittal } from "@/lib/actions/documents"
 import { useToast } from "@/hooks/use-toast"
 import { cn } from "@/lib/utils"
 
@@ -51,8 +51,10 @@ type UploadAction =
 
 interface UploadQueueProps {
   context: "submittal" | "bulk"
+  /** The project all uploads belong to. Required so documents are project-scoped. */
+  projectId: string
+  /** When provided, each successfully uploaded file is linked to this submittal. */
   submittalId?: string
-  projectId?: string
   onBatchComplete?: () => void
   className?: string
 }
@@ -343,8 +345,7 @@ export function UploadQueue({
             original_filename: queuedFile.file.name,
             mime_type: queuedFile.file.type as any,
             size_bytes: queuedFile.file.size,
-            submittal_id: submittalId || null,
-            project_id: projectId || null,
+            project_id: projectId,
           })
 
           if (!registerResult.success || !registerResult.data) {
@@ -400,6 +401,9 @@ export function UploadQueue({
           if (is409) {
             console.log(`[v0] Storage 409 (file exists), treating as success: ${queuedFile.file.name}`)
             dispatch({ type: "UPLOAD_SUCCESS", fileId: queuedFile.id })
+            if (submittalId) {
+              await linkDocumentToSubmittal({ documentId: queuedFile.documentId, submittalId })
+            }
             return
           }
 
@@ -408,6 +412,9 @@ export function UploadQueue({
 
         console.log(`[v0] Upload SUCCESS: ${queuedFile.file.name}`)
         dispatch({ type: "UPLOAD_SUCCESS", fileId: queuedFile.id })
+        if (submittalId) {
+          await linkDocumentToSubmittal({ documentId: queuedFile.documentId, submittalId })
+        }
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : String(error)
 
@@ -419,6 +426,9 @@ export function UploadQueue({
         ) {
           console.log(`[v0] Storage 409 caught in catch, treating as success: ${queuedFile.file.name}`)
           dispatch({ type: "UPLOAD_SUCCESS", fileId: queuedFile.id })
+          if (submittalId) {
+            await linkDocumentToSubmittal({ documentId: queuedFile.documentId, submittalId })
+          }
           return
         }
 

@@ -1,6 +1,7 @@
 "use client"
 import { FileText } from "lucide-react"
 import { StatCard } from "@/components/ui/stat-card"
+import { ProjectDocumentsTab } from "@/components/dashboard/project-documents-tab"
 
 import { useState, useEffect } from "react"
 import { useRouter } from "next/navigation"
@@ -323,8 +324,8 @@ export default function ProjectDetail({ projectId }: ProjectDetailProps) {
                 Gantt Chart
               </TabsTrigger>
               <TabsTrigger value="analytics" className="gap-2">
-                <BarChart3 className="w-4 h-4" />
-                Analytics
+                <FileText className="w-4 h-4" />
+                Documents
               </TabsTrigger>
               <TabsTrigger value="settings" className="gap-2">
                 <SettingsIcon className="w-4 h-4" />
@@ -436,13 +437,7 @@ export default function ProjectDetail({ projectId }: ProjectDetailProps) {
           </TabsContent>
 
           <TabsContent value="analytics" className="space-y-4">
-            <div className="bg-white dark:bg-[#1a1a1f] rounded-lg border border-gray-200 dark:border-gray-800 p-6">
-              <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">Project Analytics</h3>
-              <div className="text-center py-12 text-gray-600 dark:text-gray-400">
-                <BarChart3 className="w-12 h-12 mx-auto mb-4 opacity-50" />
-                <p>Analytics view coming soon</p>
-              </div>
-            </div>
+            <ProjectDocumentsTab projectId={projectId} />
           </TabsContent>
 
           <TabsContent value="settings" className="space-y-4">

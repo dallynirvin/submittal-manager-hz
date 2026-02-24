@@ -218,7 +218,7 @@ export function SubmittalDialog({
                 : "N/A"}
             </p>
 
-            {mode === "edit" && initialSubmittal && (
+            {mode === "edit" && initialSubmittal && projectId && (
               <div className="space-y-3 pt-4 border-t border-gray-200 dark:border-gray-700">
                 <Label>Documents</Label>
                 <UploadQueue

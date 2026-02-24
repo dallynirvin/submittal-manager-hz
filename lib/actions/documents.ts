@@ -25,7 +25,11 @@ const RegisterDocumentSchema = z.object({
   mime_type: z.enum(ALLOWED_MIME_TYPES as any),
   size_bytes: z.number().int().positive().max(MAX_FILE_SIZE_BYTES),
   project_id: z.string().uuid().optional().nullable(),
-  submittal_id: z.string().uuid().optional().nullable(),
+})
+
+const LinkDocumentToSubmittalSchema = z.object({
+  documentId: z.string().uuid(),
+  submittalId: z.string().uuid(),
 })
 
 type RegisterDocumentInput = z.infer<typeof RegisterDocumentSchema>
@@ -127,12 +131,12 @@ function generateStoragePath(
   organizationId: string,
   documentId: string,
   originalFilename: string,
-  submittalId?: string | null,
+  projectId?: string | null,
 ): string {
   const sanitized = sanitizeFilename(originalFilename)
 
-  if (submittalId) {
-    return `org/${organizationId}/submittal/${submittalId}/${documentId}/${sanitized}`
+  if (projectId) {
+    return `org/${organizationId}/project/${projectId}/${documentId}/${sanitized}`
   }
 
   return `org/${organizationId}/misc/${documentId}/${sanitized}`
@@ -154,7 +158,7 @@ export async function registerDocument(input: RegisterDocumentInput) {
       organizationId,
       validated.documentId,
       validated.original_filename,
-      validated.submittal_id,
+      validated.project_id,
     )
 
     // Idempotent insert: use provided documentId and wrap in try-catch for fetch-level 409s
@@ -167,8 +171,7 @@ export async function registerDocument(input: RegisterDocumentInput) {
         .insert({
           id: validated.documentId,
           organization_id: organizationId,
-          project_id: validated.project_id,
-          submittal_id: validated.submittal_id,
+          project_id: validated.project_id ?? null,
           bucket: "submittal-files",
           path: storagePath,
           original_filename: validated.original_filename,
@@ -414,14 +417,30 @@ export async function listSubmittalDocuments(submittalId: string) {
 
     const supabase = await createClient()
 
+    // Query through the join table so a document can belong to many submittals
+    const { data: links, error: linksError } = await supabase
+      .from("document_submittals")
+      .select("document_id")
+      .eq("submittal_id", submittalId)
+
+    if (linksError) {
+      throw new Error("Failed to list document links")
+    }
+
+    if (!links || links.length === 0) {
+      return { success: true, data: [] }
+    }
+
+    const documentIds = links.map((l) => l.document_id)
+
     const { data: documents, error: fetchError } = await supabase
       .from("documents")
       .select("*")
-      .eq("submittal_id", submittalId)
+      .in("id", documentIds)
       .order("created_at", { ascending: false })
 
     if (fetchError) {
-      throw new Error("Failed to list documents")
+      throw new Error("Failed to fetch documents")
     }
 
     return {
@@ -432,6 +451,65 @@ export async function listSubmittalDocuments(submittalId: string) {
     return {
       success: false,
       error: error instanceof Error ? error.message : "Failed to list documents",
+    }
+  }
+}
+
+export async function linkDocumentToSubmittal(input: { documentId: string; submittalId: string }) {
+  try {
+    const validated = LinkDocumentToSubmittalSchema.parse(input)
+    const { userId } = await getCurrentUserOrganization()
+    const supabase = await createClient()
+
+    const { error } = await supabase.from("document_submittals").insert({
+      document_id: validated.documentId,
+      submittal_id: validated.submittalId,
+      created_by: userId,
+    })
+
+    // 23505 = unique_violation — already linked, treat as success
+    if (error && error.code !== "23505") {
+      throw new Error(`Failed to link document to submittal: ${error.message}`)
+    }
+
+    return { success: true }
+  } catch (error: any) {
+    if (error?.code === "23505" || String(error?.message).includes("duplicate key")) {
+      return { success: true }
+    }
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to link document to submittal",
+    }
+  }
+}
+
+export async function listProjectDocuments(projectId: string) {
+  try {
+    if (!projectId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(projectId)) {
+      throw new Error("Invalid project ID")
+    }
+
+    const supabase = await createClient()
+
+    const { data: documents, error: fetchError } = await supabase
+      .from("documents")
+      .select("*")
+      .eq("project_id", projectId)
+      .order("created_at", { ascending: false })
+
+    if (fetchError) {
+      throw new Error("Failed to list project documents")
+    }
+
+    return {
+      success: true,
+      data: documents || [],
+    }
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to list project documents",
     }
   }
 }
