@@ -1,30 +1,17 @@
 import { createBrowserClient as createSupabaseBrowserClient } from "@supabase/ssr"
-import type { SupabaseClient } from "@supabase/supabase-js"
-
-// Singleton instance to prevent multiple GoTrueClient instances
-let browserClientInstance: SupabaseClient | null = null
-let clientCreationCount = 0
 
 export function createClient() {
-  if (browserClientInstance) {
-    return browserClientInstance
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
+  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+
+  if (!url || !key) {
+    throw new Error(
+      "@supabase/ssr: Your project's URL and API key are required to create a Supabase client!\n" +
+        "Ensure NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY are set in your environment."
+    )
   }
 
-  clientCreationCount++
-  
-  if (process.env.NODE_ENV === "development") {
-    console.log(`[v0] Creating Supabase browser client (count: ${clientCreationCount})`)
-    if (clientCreationCount > 1) {
-      console.warn("[v0] WARNING: Multiple browser client instances created! This should only happen once.")
-    }
-  }
-
-  browserClientInstance = createSupabaseBrowserClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-  )
-
-  return browserClientInstance
+  return createSupabaseBrowserClient(url, key)
 }
 
 export const createBrowserClient = createClient
