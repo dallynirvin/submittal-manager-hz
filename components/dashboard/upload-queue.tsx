@@ -56,6 +56,12 @@ interface UploadQueueProps {
   /** When provided, each successfully uploaded file is linked to this submittal. */
   submittalId?: string
   onBatchComplete?: () => void
+  /**
+   * Called for each file that successfully uploads.
+   * Useful in create-mode where there is no submittalId yet — the dialog
+   * collects documentIds as "pending attachments" to link after save.
+   */
+  onDocumentUploaded?: (documentId: string) => void
   className?: string
 }
 
@@ -215,6 +221,7 @@ export function UploadQueue({
   submittalId,
   projectId,
   onBatchComplete,
+  onDocumentUploaded,
   className,
 }: UploadQueueProps) {
   const { toast } = useToast()
@@ -404,6 +411,7 @@ export function UploadQueue({
             if (submittalId) {
               await linkDocumentToSubmittal({ documentId: queuedFile.documentId, submittalId })
             }
+            onDocumentUploaded?.(queuedFile.documentId)
             return
           }
 
@@ -415,6 +423,7 @@ export function UploadQueue({
         if (submittalId) {
           await linkDocumentToSubmittal({ documentId: queuedFile.documentId, submittalId })
         }
+        onDocumentUploaded?.(queuedFile.documentId)
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : String(error)
 
@@ -429,6 +438,7 @@ export function UploadQueue({
           if (submittalId) {
             await linkDocumentToSubmittal({ documentId: queuedFile.documentId, submittalId })
           }
+          onDocumentUploaded?.(queuedFile.documentId)
           return
         }
 
@@ -445,7 +455,7 @@ export function UploadQueue({
       
       console.log(`[v0] uploadFile END: ${queuedFile.file.name}`)
     },
-    [submittalId, projectId, isOnline]
+    [submittalId, projectId, isOnline, onDocumentUploaded]
   )
 
   // Scheduler: single-flight worker loop using stateRef for latest state
